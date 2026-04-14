@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Менеджер Видео</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="sidebar">
+        <h2 style="margin-top: 0;">Мои Закладки</h2>
+        
+        <div id="controls">
+            <button class="btn" onclick="document.getElementById('import-yt').click()">📥 Импорт YouTube (JSON)</button>
+            <input type="file" id="import-yt" class="hidden" accept=".json" onchange="importYouTube(event)">
+            
+            <button class="btn" onclick="document.getElementById('import-chrome').click()">📥 Импорт Chrome (HTML)</button>
+            <input type="file" id="import-chrome" class="hidden" accept=".html" onchange="importChrome(event)">
+            
+            <button class="btn btn-backup" onclick="backupToGithub()">☁️ Бэкап на GitHub (Заглушка)</button>
+            <button class="btn" onclick="createNewFolder()" style="background: #444; margin-top: 10px;">+ Новая папка</button>
+        </div>
+
+        <hr style="border-color: #444; margin: 15px 0;">
+        <div id="folder-list"></div>
+    </div>
+
+    <div id="main">
+        <div class="header">
+            <h2 id="current-folder-name">Загрузка...</h2>
+            <button class="btn btn-danger hidden" id="btn-delete-folder" onclick="deleteCurrentFolder()">Удалить папку</button>
+        </div>
+        <div class="grid" id="bookmarks-grid"></div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

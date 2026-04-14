@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Мой Менеджер Видео",
+  "version": "1.0",
+  "description": "Менеджер закладок для YouTube с поддержкой папок и статуса просмотра.",
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Открыть менеджер закладок"
+  }
+}

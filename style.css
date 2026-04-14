@@ -1,0 +1,165 @@
+body { 
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+    background: #1e1e1e; 
+    color: #fff; 
+    margin: 0; 
+    display: flex; 
+    height: 100vh; 
+}
+
+#sidebar { 
+    width: 260px; 
+    background: #252526; 
+    padding: 15px; 
+    border-right: 1px solid #333; 
+    overflow-y: auto; 
+    display: flex;
+    flex-direction: column;
+}
+
+#main { 
+    flex: 1; 
+    padding: 20px; 
+    overflow-y: auto; 
+    background: #1e1e1e;
+}
+
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+}
+
+.btn { 
+    background: #0e639c; 
+    color: white; 
+    border: none; 
+    padding: 8px 12px; 
+    cursor: pointer; 
+    margin-bottom: 10px; 
+    width: 100%; 
+    border-radius: 4px; 
+    transition: 0.2s;
+}
+
+.btn:hover { background: #1177bb; }
+.btn-backup { background: #2ea043; }
+.btn-backup:hover { background: #3fb950; }
+.btn-danger { background: #da3633; width: auto; margin: 0; }
+.btn-danger:hover { background: #f85149; }
+
+/* Папки в сайдбаре */
+.folder { 
+    padding: 10px; 
+    cursor: pointer; 
+    border-radius: 4px; 
+    margin-bottom: 5px; 
+    background: #333; 
+    transition: 0.2s; 
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.folder:hover { background: #444; }
+.folder.active { background: #0e639c; }
+.folder.drag-over { border: 2px dashed #4daafc; background: #2a2d2e; }
+
+/* Сетка закладок */
+.grid { 
+    display: flex; 
+    flex-wrap: wrap; 
+    gap: 15px; 
+}
+
+.bookmark-card { 
+    background: #2d2d30; 
+    border-radius: 8px; 
+    width: 240px; 
+    overflow: hidden; 
+    cursor: grab; 
+    box-shadow: 0 4px 6px rgba(0,0,0,0.3); 
+    position: relative;
+    transition: 0.2s;
+}
+
+.bookmark-card:active { cursor: grabbing; }
+
+/* Стили для просмотренных видео */
+.bookmark-card.watched .thumb { 
+    opacity: 0.4; 
+    filter: grayscale(100%); 
+}
+.bookmark-card.watched .title {
+    color: #888;
+    text-decoration: line-through;
+}
+.watched-badge {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    background: #2ea043;
+    color: white;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: bold;
+    z-index: 10;
+}
+
+.thumb { 
+    width: 100%; 
+    height: 135px; 
+    background: #000; 
+    display: flex; 
+    align-items: center; 
+    justify-content: center; 
+    overflow: hidden; 
+    cursor: pointer;
+    position: relative;
+}
+
+.thumb img { 
+    width: 100%; 
+    height: 100%; 
+    object-fit: cover; 
+}
+
+.thumb.page-icon { 
+    background: #444; 
+    font-size: 50px; 
+}
+
+.card-body {
+    padding: 10px;
+}
+
+.title { 
+    font-size: 14px; 
+    white-space: nowrap; 
+    overflow: hidden; 
+    text-overflow: ellipsis; 
+    margin-bottom: 10px;
+}
+
+.card-actions {
+    display: flex;
+    justify-content: space-between;
+    gap: 5px;
+}
+
+.icon-btn {
+    background: #444;
+    border: none;
+    color: white;
+    padding: 5px;
+    border-radius: 4px;
+    cursor: pointer;
+    flex: 1;
+    font-size: 12px;
+}
+
+.icon-btn:hover { background: #555; }
+
+.hidden { display: none !important; }
