@@ -6,32 +6,53 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div id="sidebar">
-        <h2 style="margin-top: 0;">Мои Закладки</h2>
+
+<div id="sidebar">
+    <h2 style="margin-top: 0;">Мои Закладки</h2>
+    
+    <div id="controls">
+        <button class="btn" id="btn-import-yt">📥 Импорт YouTube (JSON)</button>
+        <input type="file" id="input-import-yt" class="hidden" accept=".json">
         
-        <div id="controls">
-            <button class="btn" onclick="document.getElementById('import-yt').click()">📥 Импорт YouTube (JSON)</button>
-            <input type="file" id="import-yt" class="hidden" accept=".json" onchange="importYouTube(event)">
-            
-            <button class="btn" onclick="document.getElementById('import-chrome').click()">📥 Импорт Chrome (HTML)</button>
-            <input type="file" id="import-chrome" class="hidden" accept=".html" onchange="importChrome(event)">
-            
-            <button class="btn btn-backup" onclick="backupToGithub()">☁️ Бэкап на GitHub (Заглушка)</button>
-            <button class="btn" onclick="createNewFolder()" style="background: #444; margin-top: 10px;">+ Новая папка</button>
-        </div>
-
-        <hr style="border-color: #444; margin: 15px 0;">
-        <div id="folder-list"></div>
+        <button class="btn" id="btn-import-chrome">📥 Импорт Chrome (HTML)</button>
+        <input type="file" id="input-import-chrome" class="hidden" accept=".html">
+        
+        <button class="btn btn-backup" id="btn-backup">☁️ Бэкап на GitHub</button>
+        <button class="btn" id="btn-new-folder" style="background: #444; margin-top: 10px;">+ Новая папка</button>
+        <button class="btn" id="btn-show-logs" style="background: #2b2b2b; border: 1px solid #555; margin-top: 10px;">🛠️ Логи системы</button>
     </div>
 
-    <div id="main">
-        <div class="header">
-            <h2 id="current-folder-name">Загрузка...</h2>
-            <button class="btn btn-danger hidden" id="btn-delete-folder" onclick="deleteCurrentFolder()">Удалить папку</button>
-        </div>
-        <div class="grid" id="bookmarks-grid"></div>
-    </div>
+    <hr style="border-color: #383838; margin: 15px 0;">
+    <div id="folder-list"></div>
+</div>
 
-    <script src="app.js"></script>
+<!-- Основной контейнер с закладками -->
+<div id="main-content" class="main-area">
+    <div class="header">
+        <h2 id="current-folder-name">Загрузка...</h2>
+        <button class="btn btn-danger hidden" id="btn-delete-folder">Удалить папку</button>
+    </div>
+    <div class="list-container" id="bookmarks-grid"></div>
+</div>
+
+<!-- Контейнер для логов (скрыт по умолчанию) -->
+<div id="log-content" class="main-area hidden">
+    <div class="header">
+        <h2>🛠️ Системные логи</h2>
+        <div>
+            <button class="btn" id="btn-copy-logs" style="background: #444; width: auto; margin-right: 10px;">📋 Копировать все</button>
+            <button class="btn btn-danger" id="btn-clear-logs">Очистить логи</button>
+        </div>
+    </div>
+    <div id="log-terminal"></div>
+</div>
+
+<!-- Кастомное контекстное меню расширения -->
+<div id="custom-context-menu" class="hidden">
+    <div class="context-item" id="ctx-new-folder">📁 Новая папка</div>
+    <div class="context-item" id="ctx-new-bookmark">🔗 Новая закладка</div>
+</div>
+
+<script src="app.js"></script>
 </body>
 </html>
