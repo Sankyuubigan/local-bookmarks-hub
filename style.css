@@ -117,7 +117,17 @@ body {
     overflow: hidden;
 }
 
-.video-channel { font-size: 14px; color: #aaaaaa; margin-bottom: 12px; }
+.video-channel { font-size: 14px; color: #aaaaaa; margin-bottom: 4px; }
+
+.video-date { 
+    font-size: 12px; 
+    color: #4CAF50;  /* Зеленый - есть дата */
+    margin-bottom: 8px;
+}
+.video-date.no-date {
+    color: #888;  /* Серый - нет даты */
+    font-style: italic;
+}
 
 /* РЕЖИМ ОБЫЧНОЙ СТРАНИЦЫ */
 .compact-card {

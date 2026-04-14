@@ -206,15 +206,46 @@ function openFolder(folderId) {
             let videoId = extractYouTubeId(item.url);
             let channelName = item.channel || "YouTube Channel";
             
+            // Отображение даты загрузки
+            let dateDisplay = '';
+            let dateClass = 'video-date';
+            if (item.uploadDate) {
+                // Форматируем дату для отображения
+                let displayDate = item.uploadDate;
+                // Если дата в формате ISO (2025-01-15T12:00:00Z), преобразуем в читаемый вид
+                if (item.uploadDate.includes('T')) {
+                    try {
+                        const dateObj = new Date(item.uploadDate);
+                        if (!isNaN(dateObj)) {
+                            displayDate = dateObj.toLocaleDateString('ru-RU', { 
+                                day: 'numeric', 
+                                month: 'numeric', 
+                                year: 'numeric' 
+                            });
+                        }
+                    } catch (e) {
+        systemLog('error', `Ошибка парсинга даты для [${item.title}]: ${e.message}`);
+        // Оставляем как есть
+    }
+                }
+                systemLog('info', `Видео [${item.title.substring(0,30)}...] - дата загрузки: ${displayDate}`);
+                dateDisplay = `<div class="video-date" title="Дата загрузки: ${item.uploadDate}">📅 ${displayDate}</div>`;
+            } else {
+                systemLog('info', `Видео [${item.title.substring(0,30)}...] - дата недоступна`);
+                dateDisplay = `<div class="video-date no-date" title="Дата загрузки недоступна">📅 нет даты</div>`;
+                dateClass = 'video-date no-date';
+            }
+            
             // Заметьте: onerror удален для соблюдения CSP
             card.innerHTML = `
                 <div class="video-thumb action-open" data-id="${item.id}" data-url="${item.url}">
                     <img src="https://img.youtube.com/vi/${videoId}/mqdefault.jpg">
-                    ${item.watched ? '<div class="watched-badge">ПРОСМОТРЕНО</div>' : ''}
+                    ${item.watched ? '<div class="watched-badge">ПРОСМОТР��НО</div>' : ''}
                 </div>
                 <div class="video-info">
                     <div class="video-title action-open" data-id="${item.id}" data-url="${item.url}" style="cursor:pointer;" title="${item.title}">${item.title}</div>
                     <div class="video-channel">${channelName}</div>
+                    ${dateDisplay}
                     <div class="card-actions">
                         <button class="icon-btn action-toggle" data-id="${item.id}" title="Отметить просмотренным">✔️</button>
                         <button class="icon-btn action-edit" data-id="${item.id}" title="Редактировать">✏️</button>
