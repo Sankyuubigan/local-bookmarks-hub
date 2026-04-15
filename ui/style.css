@@ -49,12 +49,9 @@ body {
 }
 
 .btn:hover { background: #65b8ff; }
-.btn-backup { background: #2ea043; color: white; }
-.btn-backup:hover { background: #3fb950; }
 .btn-danger { background: #cc0000; color: white; width: auto; margin: 0; }
 .btn-danger:hover { background: #ff0000; }
 
-/* Папки в сайдбаре */
 .folder { 
     padding: 10px; 
     cursor: pointer; 
@@ -70,10 +67,8 @@ body {
 .folder.active { background: #383838; font-weight: bold; }
 .folder.drag-over { border: 2px dashed #3ea6ff; background: #2a2d2e; }
 
-/* --- СПИСОК ЗАКЛАДОК --- */
 .list-container { display: flex; flex-direction: column; gap: 12px; }
 
-/* РЕЖИМ ВИДЕО */
 .video-card {
     display: flex;
     background: transparent;
@@ -95,8 +90,16 @@ body {
     overflow: hidden;
     position: relative;
     cursor: pointer;
+    background: #1a1a1a;
 }
-.video-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.video-thumb img { 
+    width: 100%; 
+    height: 100%; 
+    object-fit: cover; 
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+.video-thumb img.loaded { opacity: 1; }
 
 .video-info {
     flex: 1;
@@ -118,18 +121,9 @@ body {
 }
 
 .video-channel { font-size: 14px; color: #aaaaaa; margin-bottom: 4px; }
+.video-date { font-size: 12px; color: #4CAF50; margin-bottom: 8px; }
+.video-date.no-date { color: #888; font-style: italic; }
 
-.video-date { 
-    font-size: 12px; 
-    color: #4CAF50;  /* Зеленый - есть дата */
-    margin-bottom: 8px;
-}
-.video-date.no-date {
-    color: #888;  /* Серый - нет даты */
-    font-style: italic;
-}
-
-/* РЕЖИМ ОБЫЧНОЙ СТРАНИЦЫ */
 .compact-card {
     display: flex;
     align-items: center;
@@ -142,18 +136,19 @@ body {
 .compact-card:hover { background: #272727; }
 .compact-card:active { cursor: grabbing; }
 
+.folder-card { background: #1e1e1e; border: 1px solid #333; }
+.folder-card:hover { background: #2a2a2a; }
+
 .compact-icon {
     width: 24px; height: 24px; border-radius: 4px; background: #383838;
     display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
-.compact-icon img { width: 16px; height: 16px; }
 
 .compact-title {
     flex: 1; font-size: 14px; color: #f1f1f1; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis; cursor: pointer;
 }
 
-/* Кнопки действий */
 .card-actions {
     display: flex; gap: 8px; opacity: 0; transition: 0.2s; align-items: center;
 }
@@ -165,7 +160,6 @@ body {
 }
 .icon-btn:hover { background: #383838; color: #fff; }
 
-/* Статус просмотрено */
 .watched .video-thumb img { opacity: 0.3; filter: grayscale(100%); }
 .watched .video-title { color: #888; text-decoration: line-through; }
 .watched-badge {
@@ -175,7 +169,6 @@ body {
 
 .hidden { display: none !important; }
 
-/* Кастомное контекстное меню */
 #custom-context-menu {
     position: absolute; background: #282828; border: 1px solid #383838;
     border-radius: 8px; padding: 5px 0; box-shadow: 0 4px 12px rgba(0,0,0,0.5);
@@ -184,21 +177,11 @@ body {
 .context-item { padding: 10px 15px; cursor: pointer; font-size: 14px; color: #f1f1f1; }
 .context-item:hover { background: #383838; }
 
-/* ТЕРМИНАЛ ЛОГОВ */
-#log-terminal {
-    background: #000;
-    color: #0f0;
-    font-family: 'Courier New', Courier, monospace;
-    padding: 15px;
+#export-section {
+    margin-bottom: 10px;
+    padding: 10px;
+    background: #2a2a2a;
     border-radius: 8px;
-    height: calc(100vh - 150px);
-    overflow-y: auto;
-    font-size: 13px;
-    line-height: 1.5;
-    border: 1px solid #333;
 }
-.log-entry { border-bottom: 1px dashed #333; padding: 4px 0; }
-.log-time { color: #888; margin-right: 10px; }
-.log-source { color: #3ea6ff; margin-right: 10px; font-weight: bold; }
-.log-error { color: #ff5555; }
-.log-warn { color: #ffaa00; }
+.export-path { font-size: 11px; color: #888; margin-top: 6px; word-break: break-all; line-height: 1.3; }
+.export-status { font-size: 11px; color: #4CAF50; margin-top: 4px; }

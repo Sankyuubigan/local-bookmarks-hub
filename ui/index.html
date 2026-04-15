@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Менеджер Видео</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="sidebar">
+    <h2 style="margin-top: 0;">Мои Закладки</h2>
+    
+    <div id="controls">
+        <button class="btn" id="btn-import-json">📥 Импорт (JSON)</button>
+        
+        <div id="export-section">
+            <button class="btn" id="btn-select-file">📂 Выбрать файл БД</button>
+            <div id="export-path" class="export-path hidden">Путь: <span id="folder-path"></span></div>
+            <div id="export-status" class="export-status hidden">✓ Файл обновлен</div>
+        </div>
+        
+        <button class="btn" id="btn-new-folder" style="background: #444; margin-top: 10px;">+ Новая папка</button>
+    </div>
+
+    <hr style="border-color: #383838; margin: 15px 0;">
+    <div id="folder-list"></div>
+</div>
+
+<div id="main-content" class="main-area">
+    <div class="header">
+        <div style="display: flex; align-items: center; gap: 15px; flex: 1;">
+            <h2 id="current-folder-name" style="margin: 0; min-width: 150px;">Загрузка...</h2>
+            <div class="search-bar" style="flex: 1; display: flex; align-items: center; gap: 10px;">
+                <input type="text" id="search-input" placeholder="Поиск по названию или автору канала..." style="flex: 1; padding: 8px; border-radius: 4px; border: 1px solid #444; background: #222; color: #fff;">
+                <span id="search-stats" style="font-size: 13px; color: #aaa; white-space: nowrap;">Всего: 0 | Видео: 0</span>
+                <button id="btn-delete-found" class="btn btn-danger hidden" style="margin: 0;">Удалить найденные</button>
+            </div>
+        </div>
+        <button class="btn btn-danger hidden" id="btn-delete-folder" style="margin-left: 15px;">Удалить папку</button>
+    </div>
+    <div class="list-container" id="bookmarks-grid"></div>
+</div>
+
+<div id="custom-context-menu" class="hidden">
+    <div class="context-item" id="ctx-new-folder">📁 Новая папка</div>
+    <div class="context-item" id="ctx-new-bookmark">🔗 Новая закладка</div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

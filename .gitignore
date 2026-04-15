@@ -1,0 +1,16 @@
+/tests
+/.qwen
+
+# Tauri / Rust
+src-tauri/target/
+
+# Системные файлы Windows/Mac
+Thumbs.db
+.DS_Store
+
+# Папки редакторов кода (VS Code, IntelliJ и т.д.)
+.vscode/
+.idea/
+
+# Если вдруг появится Node.js
+node_modules/
