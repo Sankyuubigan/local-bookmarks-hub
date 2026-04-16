@@ -18,7 +18,7 @@ function setupEventListeners() {
     document.getElementById('btn-welcome-create').addEventListener('click', async () => {
         if (!isTauri) return alert('Доступно только в Tauri');
         try {
-            const selected = await save({ filters: [{ name: 'JSON', extensions: ['json'] }] });
+            const selected = await save({ filters:[{ name: 'JSON', extensions: ['json'] }] });
             if (selected) {
                 currentFilePath = selected;
                 localStorage.setItem('bookmarks_file_path', currentFilePath);
@@ -96,7 +96,7 @@ function setupEventListeners() {
     });
 
     document.getElementById('main-content').addEventListener('contextmenu', (e) => {
-        if (e.target.closest('.video-card') || e.target.closest('.compact-card')) return;
+        if (e.target.closest('.video-card, .compact-card, .folder-card')) return;
         e.preventDefault();
         selectedIds.clear();
         updateSelectAllButton();
@@ -269,7 +269,7 @@ function handleGridClick(e) {
         if (target.checked) selectedIds.add(id);
         else selectedIds.delete(id);
         
-        const card = target.closest('.video-card, .compact-card');
+        const card = target.closest('.video-card, .compact-card, .folder-card');
         if (card) card.classList.toggle('selected', target.checked);
         
         updateSelectAllButton();

@@ -132,11 +132,7 @@ function renderChildren(items) {
             card.draggable = true;
             
             card.addEventListener('dragstart', e => {
-                if (!selectedIds.has(item.id)) {
-                    selectedIds.clear();
-                    selectedIds.add(item.id);
-                    renderChildren(findItemById(db, currentFolderId).children ||[]);
-                }
+                selectSingleItemVisually(item.id, card);
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', JSON.stringify(Array.from(selectedIds)));
                 document.body.classList.add('is-dragging');
@@ -174,11 +170,7 @@ function renderChildren(items) {
             card.addEventListener('contextmenu', e => {
                 e.preventDefault();
                 e.stopPropagation();
-                if (!selectedIds.has(item.id)) {
-                    selectedIds.clear();
-                    selectedIds.add(item.id);
-                    renderChildren(findItemById(db, currentFolderId).children || []);
-                }
+                selectSingleItemVisually(item.id, card);
                 showContextMenu(e, item.id, 'folder');
             });
             
@@ -207,11 +199,7 @@ function createBookmarkCard(item) {
     
     card.draggable = true; 
     card.addEventListener('dragstart', e => {
-        if (!selectedIds.has(item.id)) {
-            selectedIds.clear();
-            selectedIds.add(item.id);
-            renderChildren(findItemById(db, currentFolderId).children ||[]);
-        }
+        selectSingleItemVisually(item.id, card);
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', JSON.stringify(Array.from(selectedIds)));
         document.body.classList.add('is-dragging');
@@ -223,11 +211,7 @@ function createBookmarkCard(item) {
     card.addEventListener('contextmenu', e => {
         e.preventDefault();
         e.stopPropagation();
-        if (!selectedIds.has(item.id)) {
-            selectedIds.clear();
-            selectedIds.add(item.id);
-            renderChildren(findItemById(db, currentFolderId).children ||[]);
-        }
+        selectSingleItemVisually(item.id, card);
         showContextMenu(e, item.id, 'bookmark');
     });
 
@@ -272,6 +256,15 @@ function createBookmarkCard(item) {
 
 function updateSelectAllButton() {
     const btn = document.getElementById('btn-select-all');
+    const stats = document.getElementById('selection-stats');
+    
+    if (selectedIds.size > 0) {
+        stats.innerText = `Выделено: ${selectedIds.size}`;
+        stats.classList.remove('hidden');
+    } else {
+        stats.classList.add('hidden');
+    }
+
     if (currentVisibleIds.length === 0) {
         btn.classList.add('hidden');
         return;
@@ -308,5 +301,23 @@ function observeImages(container) {
     if (imageObserver) {
         const images = container.querySelectorAll('img[data-src]');
         images.forEach(img => imageObserver.observe(img));
+    }
+}
+
+function selectSingleItemVisually(itemId, cardEl) {
+    if (!selectedIds.has(itemId)) {
+        selectedIds.clear();
+        selectedIds.add(itemId);
+        document.querySelectorAll('.video-card.selected, .compact-card.selected, .folder-card.selected').forEach(el => {
+            el.classList.remove('selected');
+            const cb = el.querySelector('.item-checkbox');
+            if (cb) cb.checked = false;
+        });
+        if (cardEl) {
+            cardEl.classList.add('selected');
+            const cb = cardEl.querySelector('.item-checkbox');
+            if (cb) cb.checked = true;
+        }
+        updateSelectAllButton();
     }
 }
