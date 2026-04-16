@@ -1,0 +1,312 @@
+'use strict';
+
+function renderFolders() {
+    const container = document.getElementById('folder-list');
+    container.innerHTML = '';
+    
+    function renderNode(node, parentEl, level) {
+        if (node.type === 'folder') {
+            const div = document.createElement('div');
+            div.className = 'folder ' + (node.id === currentFolderId ? 'active' : '');
+            div.style.paddingLeft = `${level * 15 + 10}px`;
+            
+            div.draggable = true;
+            div.addEventListener('dragstart', e => {
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', node.id);
+                e.dataTransfer.setData('text', node.id); // Для совместимости
+                document.body.classList.add('is-dragging');
+            });
+            div.addEventListener('dragend', () => {
+                document.body.classList.remove('is-dragging');
+            });
+
+            div.addEventListener('dragenter', e => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                div.classList.add('drag-over');
+            });
+            div.addEventListener('dragover', e => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+            });
+            div.addEventListener('dragleave', () => div.classList.remove('drag-over'));
+            div.addEventListener('drop', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                div.classList.remove('drag-over');
+                document.body.classList.remove('is-dragging');
+                
+                try {
+                    let data = e.dataTransfer.getData('text/plain');
+                    if (data.startsWith('[')) {
+                        let ids = JSON.parse(data);
+                        ids.forEach(id => moveItemToFolderSilent(id, node.id));
+                        saveData();
+                        renderFolders();
+                        openFolder(currentFolderId);
+                    } else {
+                        moveItemToFolder(data, node.id);
+                    }
+                } catch(err) {
+                    let data = e.dataTransfer.getData('text');
+                    if (data) moveItemToFolder(data, node.id);
+                }
+            });
+            
+            div.addEventListener('contextmenu', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                showContextMenu(e, node.id, 'folder');
+            });
+
+            div.innerHTML = `<span>📁</span> <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${node.title}</span>`;
+            div.addEventListener('click', (e) => {
+                e.stopPropagation();
+                openFolder(node.id);
+            });
+            parentEl.appendChild(div);
+            
+            if (node.children) {
+                node.children.forEach(child => renderNode(child, parentEl, level + 1));
+            }
+        }
+    }
+    
+    db.forEach(node => renderNode(node, container, 0));
+}
+
+function openFolder(folderId) {
+    currentFolderId = folderId;
+    selectedIds.clear(); // Сброс выделения при смене папки
+    renderFolders();
+    
+    const folder = findItemById(db, folderId);
+    if (!folder) return;
+    
+    document.getElementById('current-folder-name').innerText = folder.title;
+    renderChildren(folder.children || []);
+}
+
+function renderChildren(items) {
+    const grid = document.getElementById('bookmarks-grid');
+    grid.innerHTML = '';
+    
+    const query = document.getElementById('search-input').value.toLowerCase().trim();
+    let filtered = items;
+    
+    if (query) {
+        filtered = items.filter(item => {
+            if (item.type === 'folder') return item.title.toLowerCase().includes(query);
+            return item.title.toLowerCase().includes(query) || (item.channel && item.channel.toLowerCase().includes(query));
+        });
+    }
+    
+    currentVisibleIds = filtered.map(i => i.id);
+    updateSelectAllButton();
+    
+    let videoCount = items.filter(i => i.type === 'youtube').length;
+    let totalCount = items.length;
+    
+    const statsEl = document.getElementById('search-stats');
+    if (query) {
+        statsEl.innerText = `Всего: ${totalCount} | Видео: ${videoCount} | Найдено: ${filtered.length}`;
+    } else {
+        statsEl.innerText = `Всего: ${totalCount} | Видео: ${videoCount}`;
+    }
+    
+    if (filtered.length === 0) {
+        grid.innerHTML = '<p style="color: #888;">Ничего не найдено.</p>';
+        return;
+    }
+    
+    const fragment = document.createDocumentFragment();
+    
+    filtered.forEach(item => {
+        let card;
+        const isSelected = selectedIds.has(item.id);
+        
+        if (item.type === 'folder') {
+            card = document.createElement('div');
+            card.className = 'compact-card folder-card ' + (isSelected ? 'selected' : '');
+            card.draggable = true;
+            
+            card.addEventListener('dragstart', e => {
+                if (!selectedIds.has(item.id)) {
+                    selectedIds.clear();
+                    selectedIds.add(item.id);
+                    renderChildren(findItemById(db, currentFolderId).children ||[]);
+                }
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', JSON.stringify(Array.from(selectedIds)));
+                document.body.classList.add('is-dragging');
+            });
+            card.addEventListener('dragend', () => {
+                document.body.classList.remove('is-dragging');
+            });
+            
+            card.addEventListener('dragenter', e => { e.preventDefault(); card.classList.add('drag-over'); });
+            card.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+            card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+            card.addEventListener('drop', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                card.classList.remove('drag-over');
+                document.body.classList.remove('is-dragging');
+                
+                try {
+                    let data = e.dataTransfer.getData('text/plain');
+                    if (data.startsWith('[')) {
+                        let ids = JSON.parse(data);
+                        ids.forEach(id => moveItemToFolderSilent(id, item.id));
+                        saveData();
+                        renderFolders();
+                        openFolder(currentFolderId);
+                    } else {
+                        moveItemToFolder(data, item.id);
+                    }
+                } catch(err) {
+                    let data = e.dataTransfer.getData('text');
+                    if (data) moveItemToFolder(data, item.id);
+                }
+            });
+
+            card.addEventListener('contextmenu', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!selectedIds.has(item.id)) {
+                    selectedIds.clear();
+                    selectedIds.add(item.id);
+                    renderChildren(findItemById(db, currentFolderId).children || []);
+                }
+                showContextMenu(e, item.id, 'folder');
+            });
+            
+            card.innerHTML = `
+                <input type="checkbox" class="item-checkbox action-select" data-id="${item.id}" ${isSelected ? 'checked' : ''}>
+                <div class="compact-icon action-open" data-id="${item.id}">📁</div>
+                <div class="compact-title action-open" data-id="${item.id}">${item.title}</div>
+                <div class="card-actions">
+                    <button class="icon-btn action-edit" data-id="${item.id}">✏️</button>
+                    <button class="icon-btn action-delete" data-id="${item.id}">🗑️</button>
+                </div>
+            `;
+        } else {
+            card = createBookmarkCard(item);
+        }
+        fragment.appendChild(card);
+    });
+    
+    grid.appendChild(fragment);
+    observeImages(grid);
+}
+
+function createBookmarkCard(item) {
+    const card = document.createElement('div');
+    const isSelected = selectedIds.has(item.id);
+    
+    card.draggable = true; 
+    card.addEventListener('dragstart', e => {
+        if (!selectedIds.has(item.id)) {
+            selectedIds.clear();
+            selectedIds.add(item.id);
+            renderChildren(findItemById(db, currentFolderId).children ||[]);
+        }
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', JSON.stringify(Array.from(selectedIds)));
+        document.body.classList.add('is-dragging');
+    });
+    card.addEventListener('dragend', () => {
+        document.body.classList.remove('is-dragging');
+    });
+    
+    card.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!selectedIds.has(item.id)) {
+            selectedIds.clear();
+            selectedIds.add(item.id);
+            renderChildren(findItemById(db, currentFolderId).children ||[]);
+        }
+        showContextMenu(e, item.id, 'bookmark');
+    });
+
+    if (item.type === 'youtube') {
+        card.className = 'video-card ' + (item.watched ? 'watched ' : '') + (isSelected ? 'selected' : '');
+        let videoId = extractYouTubeId(item.url);
+        let channelName = item.channel || "YouTube Channel";
+        
+        let dateDisplay = item.uploadDate 
+            ? `<div class="video-date">📅 ${item.uploadDate}</div>`
+            : `<div class="video-date no-date">📅 нет даты</div>`;
+            
+        card.innerHTML = `
+            <input type="checkbox" class="item-checkbox action-select" data-id="${item.id}" ${isSelected ? 'checked' : ''}>
+            <div class="video-thumb action-open" data-id="${item.id}" data-url="${item.url}">
+                <img data-src="https://img.youtube.com/vi/${videoId}/mqdefault.jpg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="thumb">
+                ${item.watched ? '<div class="watched-badge">ПРОСМОТРЕНО</div>' : ''}
+            </div>
+            <div class="video-info">
+                <div class="video-title action-open" data-id="${item.id}" data-url="${item.url}">${item.title}</div>
+                <div class="video-channel">${channelName}</div>
+                ${dateDisplay}
+                <div class="card-actions">
+                    <button class="icon-btn action-toggle" data-id="${item.id}">✔️</button>
+                    <button class="icon-btn action-edit" data-id="${item.id}">✏️</button>
+                    <button class="icon-btn action-delete" data-id="${item.id}">🗑️</button>
+                </div>
+            </div>`;
+    } else {
+        card.className = 'compact-card ' + (isSelected ? 'selected' : '');
+        card.innerHTML = `
+            <input type="checkbox" class="item-checkbox action-select" data-id="${item.id}" ${isSelected ? 'checked' : ''}>
+            <div class="compact-icon action-open" data-id="${item.id}" data-url="${item.url}">🔗</div>
+            <div class="compact-title action-open" data-id="${item.id}" data-url="${item.url}">${item.title}</div>
+            <div class="card-actions">
+                <button class="icon-btn action-edit" data-id="${item.id}">✏️</button>
+                <button class="icon-btn action-delete" data-id="${item.id}">🗑️</button>
+            </div>`;
+    }
+    return card;
+}
+
+function updateSelectAllButton() {
+    const btn = document.getElementById('btn-select-all');
+    if (currentVisibleIds.length === 0) {
+        btn.classList.add('hidden');
+        return;
+    }
+    btn.classList.remove('hidden');
+    const allSelected = currentVisibleIds.length > 0 && currentVisibleIds.every(id => selectedIds.has(id));
+    btn.innerText = allSelected ? '☐ Снять выделение' : '☑ Выделить все';
+}
+
+let imageObserver = null;
+function initLazyLoading() {
+    if ('IntersectionObserver' in window) {
+        imageObserver = new IntersectionObserver((entries, observer) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    const img = entry.target;
+                    const src = img.dataset.src;
+                    if (src) {
+                        img.onerror = () => {
+                            systemLog('warn', `Не удалось загрузить превью для видео: ${src}`);
+                            img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+                        };
+                        img.src = src;
+                        img.classList.add('loaded');
+                        observer.unobserve(img);
+                    }
+                }
+            });
+        }, { rootMargin: '200px', threshold: 0.1 });
+    }
+}
+
+function observeImages(container) {
+    if (imageObserver) {
+        const images = container.querySelectorAll('img[data-src]');
+        images.forEach(img => imageObserver.observe(img));
+    }
+}
