@@ -13,7 +13,11 @@ let currentFilePath = localStorage.getItem('bookmarks_file_path') || null;
 // Переменные для контекстного меню и буфера обмена
 let contextMenuTargetId = null;
 let contextMenuTargetType = null; // 'folder', 'bookmark', 'space'
-let clipboard = null; // { action: 'cut'|'copy', item: {...} }
+let clipboard = null; // { action: 'cut'|'copy', items: [...] }
+
+// Переменные для выделения
+let selectedIds = new Set();
+let currentVisibleIds =[];
 
 document.addEventListener('DOMContentLoaded', async () => {
     setupEventListeners();
@@ -260,7 +264,21 @@ function setupEventListeners() {
         const folder = findItemById(db, currentFolderId);
         if (folder) renderChildren(folder.children ||[]);
     });
-    document.getElementById('btn-delete-found').addEventListener('click', deleteFoundItems);
+    
+    // Кнопка "Выделить все"
+    document.getElementById('btn-select-all').addEventListener('click', () => {
+        if (currentVisibleIds.length === 0) return;
+        const allSelected = currentVisibleIds.every(id => selectedIds.has(id));
+        
+        if (allSelected) {
+            currentVisibleIds.forEach(id => selectedIds.delete(id));
+        } else {
+            currentVisibleIds.forEach(id => selectedIds.add(id));
+        }
+        
+        updateSelectAllButton();
+        renderChildren(findItemById(db, currentFolderId).children ||[]);
+    });
     
     document.getElementById('bookmarks-grid').addEventListener('click', handleGridClick);
 
@@ -272,6 +290,9 @@ function setupEventListeners() {
     document.getElementById('main-content').addEventListener('contextmenu', (e) => {
         if (e.target.closest('.video-card') || e.target.closest('.compact-card')) return;
         e.preventDefault();
+        selectedIds.clear();
+        updateSelectAllButton();
+        renderChildren(findItemById(db, currentFolderId).children ||[]);
         showContextMenu(e, currentFolderId, 'space');
     });
 
@@ -291,32 +312,37 @@ function setupEventListeners() {
     });
     document.getElementById('ctx-cut').addEventListener('click', () => {
         if (contextMenuTargetId) {
-            let item = findItemById(db, contextMenuTargetId);
-            if (item) clipboard = { action: 'cut', item: item };
+            let ids = selectedIds.has(contextMenuTargetId) ? Array.from(selectedIds) : [contextMenuTargetId];
+            let items = ids.map(id => findItemById(db, id)).filter(Boolean);
+            if (items.length > 0) clipboard = { action: 'cut', items: items };
         }
     });
     document.getElementById('ctx-copy').addEventListener('click', () => {
         if (contextMenuTargetId) {
-            let item = findItemById(db, contextMenuTargetId);
-            if (item) clipboard = { action: 'copy', item: JSON.parse(JSON.stringify(item)) };
+            let ids = selectedIds.has(contextMenuTargetId) ? Array.from(selectedIds) :[contextMenuTargetId];
+            let items = ids.map(id => JSON.parse(JSON.stringify(findItemById(db, id)))).filter(Boolean);
+            if (items.length > 0) clipboard = { action: 'copy', items: items };
         }
     });
     document.getElementById('ctx-paste').addEventListener('click', () => {
-        if (!clipboard) return;
+        if (!clipboard || !clipboard.items) return;
         let targetFolderId = (contextMenuTargetType === 'folder') ? contextMenuTargetId : currentFolderId;
         
         if (clipboard.action === 'cut') {
-            moveItemToFolder(clipboard.item.id, targetFolderId);
+            clipboard.items.forEach(item => moveItemToFolderSilent(item.id, targetFolderId));
             clipboard = null;
         } else if (clipboard.action === 'copy') {
-            let newItem = regenerateIds(JSON.parse(JSON.stringify(clipboard.item)));
             let targetFolder = findItemById(db, targetFolderId);
             if (!targetFolder.children) targetFolder.children =[];
-            targetFolder.children.unshift(newItem);
-            saveData();
-            renderFolders();
-            openFolder(currentFolderId);
+            clipboard.items.forEach(item => {
+                let newItem = regenerateIds(JSON.parse(JSON.stringify(item)));
+                targetFolder.children.unshift(newItem);
+            });
         }
+        
+        saveData();
+        renderFolders();
+        openFolder(currentFolderId);
     });
 
     // --- ЗОНА УДАЛЕНИЯ (TRASH ZONE) ---
@@ -327,7 +353,7 @@ function setupEventListeners() {
         trashZone.classList.add('drag-over');
     });
     trashZone.addEventListener('dragover', e => {
-        e.preventDefault(); // Обязательно для разрешения сброса
+        e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
     });
     trashZone.addEventListener('dragleave', () => {
@@ -337,9 +363,31 @@ function setupEventListeners() {
         e.preventDefault();
         trashZone.classList.remove('drag-over');
         document.body.classList.remove('is-dragging');
-        const id = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text');
-        if (id) await deleteAnyItem(id);
+        
+        try {
+            let data = e.dataTransfer.getData('text/plain');
+            if (data.startsWith('[')) {
+                let ids = JSON.parse(data);
+                if (ids.length > 0) await deleteAnyItem(ids[0]); // deleteAnyItem обработает все выделенные
+            } else if (data) {
+                await deleteAnyItem(data);
+            }
+        } catch(err) {
+            const id = e.dataTransfer.getData('text');
+            if (id) await deleteAnyItem(id);
+        }
     });
+}
+
+function updateSelectAllButton() {
+    const btn = document.getElementById('btn-select-all');
+    if (currentVisibleIds.length === 0) {
+        btn.classList.add('hidden');
+        return;
+    }
+    btn.classList.remove('hidden');
+    const allSelected = currentVisibleIds.length > 0 && currentVisibleIds.every(id => selectedIds.has(id));
+    btn.innerText = allSelected ? '☐ Снять выделение' : '☑ Выделить все';
 }
 
 function showContextMenu(e, targetId, targetType) {
@@ -384,7 +432,7 @@ function regenerateIds(node) {
 async function importJson() {
     if (!isTauri) return alert('Доступно только в Tauri');
     try {
-        const selected = await open({ filters: [{ name: 'JSON', extensions: ['json'] }] });
+        const selected = await open({ filters:[{ name: 'JSON', extensions: ['json'] }] });
         if (selected) {
             systemLog('info', `Начато чтение и обработка файла: ${selected} ...`);
             await new Promise(r => setTimeout(r, 50));
@@ -422,7 +470,7 @@ async function importJson() {
 }
 
 function extractBookmarksIterative(rootNode) {
-    let items = [];
+    let items =[];
     let stack = [rootNode];
 
     while (stack.length > 0) {
@@ -554,8 +602,22 @@ function renderFolders() {
                 e.stopPropagation();
                 div.classList.remove('drag-over');
                 document.body.classList.remove('is-dragging');
-                const itemId = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text');
-                moveItemToFolder(itemId, node.id);
+                
+                try {
+                    let data = e.dataTransfer.getData('text/plain');
+                    if (data.startsWith('[')) {
+                        let ids = JSON.parse(data);
+                        ids.forEach(id => moveItemToFolderSilent(id, node.id));
+                        saveData();
+                        renderFolders();
+                        openFolder(currentFolderId);
+                    } else {
+                        moveItemToFolder(data, node.id);
+                    }
+                } catch(err) {
+                    let data = e.dataTransfer.getData('text');
+                    if (data) moveItemToFolder(data, node.id);
+                }
             });
             
             div.addEventListener('contextmenu', e => {
@@ -580,12 +642,9 @@ function renderFolders() {
     db.forEach(node => renderNode(node, container, 0));
 }
 
-function moveItemToFolder(itemId, targetFolderId) {
+function moveItemToFolderSilent(itemId, targetFolderId) {
     if (itemId === targetFolderId) return;
-    if (itemId === 'root' || itemId === 'inbox') {
-        alert('Нельзя перемещать системные папки.');
-        return;
-    }
+    if (itemId === 'root' || itemId === 'inbox') return;
     
     let parent = findParentFolder(db, itemId);
     if (!parent) return;
@@ -600,10 +659,7 @@ function moveItemToFolder(itemId, targetFolderId) {
             if (node.children) node.children.forEach(checkDescendant);
         }
         checkDescendant(item);
-        if (isDescendant) {
-            alert('Нельзя переместить папку саму в себя или в свои подпапки.');
-            return;
-        }
+        if (isDescendant) return;
     }
     
     parent.children.splice(itemIndex, 1);
@@ -611,14 +667,25 @@ function moveItemToFolder(itemId, targetFolderId) {
     if (targetFolder) {
         if (!targetFolder.children) targetFolder.children =[];
         targetFolder.children.unshift(item);
-        saveData();
-        renderFolders();
-        openFolder(currentFolderId);
     }
+}
+
+function moveItemToFolder(itemId, targetFolderId) {
+    if (itemId === targetFolderId) return;
+    if (itemId === 'root' || itemId === 'inbox') {
+        alert('Нельзя перемещать системные папки.');
+        return;
+    }
+    
+    moveItemToFolderSilent(itemId, targetFolderId);
+    saveData();
+    renderFolders();
+    openFolder(currentFolderId);
 }
 
 function openFolder(folderId) {
     currentFolderId = folderId;
+    selectedIds.clear(); // Сброс выделения при смене папки
     renderFolders();
     
     const folder = findItemById(db, folderId);
@@ -642,18 +709,17 @@ function renderChildren(items) {
         });
     }
     
+    currentVisibleIds = filtered.map(i => i.id);
+    updateSelectAllButton();
+    
     let videoCount = items.filter(i => i.type === 'youtube').length;
     let totalCount = items.length;
     
     const statsEl = document.getElementById('search-stats');
-    const btnDel = document.getElementById('btn-delete-found');
-    
     if (query) {
         statsEl.innerText = `Всего: ${totalCount} | Видео: ${videoCount} | Найдено: ${filtered.length}`;
-        btnDel.classList.remove('hidden');
     } else {
         statsEl.innerText = `Всего: ${totalCount} | Видео: ${videoCount}`;
-        btnDel.classList.add('hidden');
     }
     
     if (filtered.length === 0) {
@@ -665,14 +731,21 @@ function renderChildren(items) {
     
     filtered.forEach(item => {
         let card;
+        const isSelected = selectedIds.has(item.id);
+        
         if (item.type === 'folder') {
             card = document.createElement('div');
-            card.className = 'compact-card folder-card';
+            card.className = 'compact-card folder-card ' + (isSelected ? 'selected' : '');
             card.draggable = true;
+            
             card.addEventListener('dragstart', e => {
+                if (!selectedIds.has(item.id)) {
+                    selectedIds.clear();
+                    selectedIds.add(item.id);
+                    renderChildren(findItemById(db, currentFolderId).children ||[]);
+                }
                 e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', item.id);
-                e.dataTransfer.setData('text', item.id);
+                e.dataTransfer.setData('text/plain', JSON.stringify(Array.from(selectedIds)));
                 document.body.classList.add('is-dragging');
             });
             card.addEventListener('dragend', () => {
@@ -687,16 +760,37 @@ function renderChildren(items) {
                 e.stopPropagation();
                 card.classList.remove('drag-over');
                 document.body.classList.remove('is-dragging');
-                const dragId = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text');
-                moveItemToFolder(dragId, item.id);
+                
+                try {
+                    let data = e.dataTransfer.getData('text/plain');
+                    if (data.startsWith('[')) {
+                        let ids = JSON.parse(data);
+                        ids.forEach(id => moveItemToFolderSilent(id, item.id));
+                        saveData();
+                        renderFolders();
+                        openFolder(currentFolderId);
+                    } else {
+                        moveItemToFolder(data, item.id);
+                    }
+                } catch(err) {
+                    let data = e.dataTransfer.getData('text');
+                    if (data) moveItemToFolder(data, item.id);
+                }
             });
 
             card.addEventListener('contextmenu', e => {
                 e.preventDefault();
                 e.stopPropagation();
+                if (!selectedIds.has(item.id)) {
+                    selectedIds.clear();
+                    selectedIds.add(item.id);
+                    renderChildren(findItemById(db, currentFolderId).children || []);
+                }
                 showContextMenu(e, item.id, 'folder');
             });
+            
             card.innerHTML = `
+                <input type="checkbox" class="item-checkbox action-select" data-id="${item.id}" ${isSelected ? 'checked' : ''}>
                 <div class="compact-icon action-open" data-id="${item.id}">📁</div>
                 <div class="compact-title action-open" data-id="${item.id}">${item.title}</div>
                 <div class="card-actions">
@@ -714,42 +808,19 @@ function renderChildren(items) {
     observeImages(grid);
 }
 
-async function deleteFoundItems() {
-    let confirmed = false;
-    if (isTauri && ask) {
-        confirmed = await ask('Удалить все найденные элементы?', { title: 'Подтверждение', type: 'warning' });
-    } else {
-        confirmed = confirm('Удалить все найденные элементы?');
-    }
-
-    if (confirmed) {
-        const query = document.getElementById('search-input').value.toLowerCase().trim();
-        if (!query) return;
-        
-        const folder = findItemById(db, currentFolderId);
-        if (!folder) return;
-        
-        const itemsToDelete = folder.children.filter(item => {
-            if (item.type === 'folder') return item.title.toLowerCase().includes(query);
-            return item.title.toLowerCase().includes(query) || (item.channel && item.channel.toLowerCase().includes(query));
-        });
-        
-        const idsToDelete = new Set(itemsToDelete.map(i => i.id));
-        folder.children = folder.children.filter(i => !idsToDelete.has(i.id));
-        
-        document.getElementById('search-input').value = '';
-        saveData();
-        openFolder(currentFolderId);
-    }
-}
-
 function createBookmarkCard(item) {
     const card = document.createElement('div');
+    const isSelected = selectedIds.has(item.id);
+    
     card.draggable = true; 
     card.addEventListener('dragstart', e => {
+        if (!selectedIds.has(item.id)) {
+            selectedIds.clear();
+            selectedIds.add(item.id);
+            renderChildren(findItemById(db, currentFolderId).children ||[]);
+        }
         e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', item.id);
-        e.dataTransfer.setData('text', item.id);
+        e.dataTransfer.setData('text/plain', JSON.stringify(Array.from(selectedIds)));
         document.body.classList.add('is-dragging');
     });
     card.addEventListener('dragend', () => {
@@ -759,11 +830,16 @@ function createBookmarkCard(item) {
     card.addEventListener('contextmenu', e => {
         e.preventDefault();
         e.stopPropagation();
+        if (!selectedIds.has(item.id)) {
+            selectedIds.clear();
+            selectedIds.add(item.id);
+            renderChildren(findItemById(db, currentFolderId).children ||[]);
+        }
         showContextMenu(e, item.id, 'bookmark');
     });
 
     if (item.type === 'youtube') {
-        card.className = 'video-card ' + (item.watched ? 'watched' : '');
+        card.className = 'video-card ' + (item.watched ? 'watched ' : '') + (isSelected ? 'selected' : '');
         let videoId = extractYouTubeId(item.url);
         let channelName = item.channel || "YouTube Channel";
         
@@ -772,6 +848,7 @@ function createBookmarkCard(item) {
             : `<div class="video-date no-date">📅 нет даты</div>`;
             
         card.innerHTML = `
+            <input type="checkbox" class="item-checkbox action-select" data-id="${item.id}" ${isSelected ? 'checked' : ''}>
             <div class="video-thumb action-open" data-id="${item.id}" data-url="${item.url}">
                 <img data-src="https://img.youtube.com/vi/${videoId}/mqdefault.jpg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="thumb">
                 ${item.watched ? '<div class="watched-badge">ПРОСМОТРЕНО</div>' : ''}
@@ -787,8 +864,9 @@ function createBookmarkCard(item) {
                 </div>
             </div>`;
     } else {
-        card.className = 'compact-card';
+        card.className = 'compact-card ' + (isSelected ? 'selected' : '');
         card.innerHTML = `
+            <input type="checkbox" class="item-checkbox action-select" data-id="${item.id}" ${isSelected ? 'checked' : ''}>
             <div class="compact-icon action-open" data-id="${item.id}" data-url="${item.url}">🔗</div>
             <div class="compact-title action-open" data-id="${item.id}" data-url="${item.url}">${item.title}</div>
             <div class="card-actions">
@@ -815,6 +893,17 @@ function handleGridClick(e) {
 
     const id = target.dataset.id;
     const url = target.dataset.url;
+
+    if (target.classList.contains('action-select')) {
+        if (target.checked) selectedIds.add(id);
+        else selectedIds.delete(id);
+        
+        const card = target.closest('.video-card, .compact-card');
+        if (card) card.classList.toggle('selected', target.checked);
+        
+        updateSelectAllButton();
+        return;
+    }
 
     if (target.classList.contains('action-open')) {
         const item = findItemById(db, id);
@@ -899,29 +988,37 @@ async function createNewBookmark(parentId) {
 }
 
 async function deleteAnyItem(id) {
-    if (id === 'root' || id === 'inbox') return;
+    let idsToDelete = selectedIds.has(id) ? Array.from(selectedIds) : [id];
+    idsToDelete = idsToDelete.filter(i => i !== 'root' && i !== 'inbox');
+    
+    if (idsToDelete.length === 0) return;
 
     let confirmed = false;
+    let msg = idsToDelete.length > 1 ? `Удалить ${idsToDelete.length} элементов?` : 'Удалить этот элемент?';
+    
     if (isTauri && ask) {
-        confirmed = await ask('Удалить этот элемент?', { title: 'Подтверждение', type: 'warning' });
+        confirmed = await ask(msg, { title: 'Подтверждение', type: 'warning' });
     } else {
-        confirmed = confirm('Удалить этот элемент?');
+        confirmed = confirm(msg);
     }
 
     if (confirmed) {
-        const parent = findParentFolder(db, id);
-        if (parent) {
-            parent.children = parent.children.filter(i => i.id !== id);
-        } else {
-            const rootIndex = db.findIndex(f => f.id === id);
-            if (rootIndex !== -1) {
-                db.splice(rootIndex, 1);
+        idsToDelete.forEach(targetId => {
+            const parent = findParentFolder(db, targetId);
+            if (parent) {
+                parent.children = parent.children.filter(i => i.id !== targetId);
+            } else {
+                const rootIndex = db.findIndex(f => f.id === targetId);
+                if (rootIndex !== -1) {
+                    db.splice(rootIndex, 1);
+                }
             }
-        }
+        });
         
         saveData();
+        selectedIds.clear();
         
-        if (id === currentFolderId) {
+        if (idsToDelete.includes(currentFolderId)) {
             openFolder('root');
         } else {
             openFolder(currentFolderId);

@@ -10,6 +10,9 @@
 <!-- Кнопка логов (шестеренка) -->
 <div id="gear-btn" title="Настройки и логи">⚙️</div>
 
+<!-- Статус сохранения (перенесен вниз, чтобы не дергать сайдбар) -->
+<div id="export-status" class="export-status hidden">✓ Файл сохранен</div>
+
 <!-- Стартовый экран -->
 <div id="welcome-screen" class="main-area">
     <h1 style="color: #3ea6ff; margin-bottom: 10px;">BookmarksPro</h1>
@@ -29,7 +32,6 @@
         
         <div id="export-section">
             <div id="export-path" class="export-path">Путь: <span id="folder-path"></span></div>
-            <div id="export-status" class="export-status hidden">✓ Файл обновлен</div>
         </div>
         
         <button class="btn" id="btn-new-folder" style="background: #444; margin-top: 10px;">+ Новая папка</button>
@@ -47,7 +49,7 @@
             <div class="search-bar" style="flex: 1; display: flex; align-items: center; gap: 10px;">
                 <input type="text" id="search-input" placeholder="Поиск по названию или автору канала..." style="flex: 1; padding: 8px; border-radius: 4px; border: 1px solid #444; background: #222; color: #fff;">
                 <span id="search-stats" style="font-size: 13px; color: #aaa; white-space: nowrap;">Всего: 0 | Видео: 0</span>
-                <button id="btn-delete-found" class="btn btn-danger hidden" style="margin: 0;">Удалить найденные</button>
+                <button id="btn-select-all" class="btn hidden" style="margin: 0; width: auto; background: #444; color: #fff;">☑ Выделить все</button>
             </div>
         </div>
     </div>
