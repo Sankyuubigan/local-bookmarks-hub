@@ -7,15 +7,28 @@
 </head>
 <body>
 
-<div id="sidebar">
+<!-- Кнопка логов (шестеренка) -->
+<div id="gear-btn" title="Настройки и логи">⚙️</div>
+
+<!-- Стартовый экран -->
+<div id="welcome-screen" class="main-area">
+    <h1 style="color: #3ea6ff; margin-bottom: 10px;">BookmarksPro</h1>
+    <p style="color: #aaa; margin-bottom: 30px;">Выберите существующую базу данных или создайте новую для начала работы.</p>
+    <button class="btn" id="btn-welcome-open" style="width: 300px; padding: 15px; font-size: 16px; margin-bottom: 15px;">📂 Открыть БД (.json)</button>
+    <button class="btn" id="btn-welcome-create" style="width: 300px; padding: 15px; font-size: 16px; background: #2ea043; color: white; margin-bottom: 15px;">📄 Создать новую БД</button>
+    <button class="btn hidden" id="btn-welcome-cancel" style="width: 300px; padding: 15px; font-size: 16px; background: #444; color: white;">Отмена</button>
+</div>
+
+<!-- Сайдбар -->
+<div id="sidebar" class="hidden">
     <h2 style="margin-top: 0;">Мои Закладки</h2>
     
     <div id="controls">
         <button class="btn" id="btn-import-json">📥 Импорт (JSON)</button>
+        <button class="btn" id="btn-change-db" style="background: #444;">🔄 Сменить БД</button>
         
         <div id="export-section">
-            <button class="btn" id="btn-select-file">📂 Выбрать файл БД</button>
-            <div id="export-path" class="export-path hidden">Путь: <span id="folder-path"></span></div>
+            <div id="export-path" class="export-path">Путь: <span id="folder-path"></span></div>
             <div id="export-status" class="export-status hidden">✓ Файл обновлен</div>
         </div>
         
@@ -26,7 +39,8 @@
     <div id="folder-list"></div>
 </div>
 
-<div id="main-content" class="main-area">
+<!-- Основной контент -->
+<div id="main-content" class="main-area hidden">
     <div class="header">
         <div style="display: flex; align-items: center; gap: 15px; flex: 1;">
             <h2 id="current-folder-name" style="margin: 0; min-width: 150px;">Загрузка...</h2>
@@ -36,14 +50,46 @@
                 <button id="btn-delete-found" class="btn btn-danger hidden" style="margin: 0;">Удалить найденные</button>
             </div>
         </div>
-        <button class="btn btn-danger hidden" id="btn-delete-folder" style="margin-left: 15px;">Удалить папку</button>
     </div>
     <div class="list-container" id="bookmarks-grid"></div>
 </div>
 
+<!-- Окно логов -->
+<div id="log-content" class="main-area hidden">
+    <div class="header">
+        <h2 style="margin: 0;">🛠️ Системные логи</h2>
+        <div>
+            <button class="btn" id="btn-copy-logs" style="background: #444; width: auto; margin-right: 10px;">📋 Копировать все</button>
+            <button class="btn btn-danger" id="btn-clear-logs">Очистить логи</button>
+            <button class="btn" id="btn-close-logs" style="width: auto; margin-left: 10px;">Закрыть</button>
+        </div>
+    </div>
+    <div id="log-terminal"></div>
+</div>
+
+<!-- Кастомное окно ввода -->
+<div id="prompt-modal" class="modal hidden">
+    <div class="modal-content">
+        <h3 id="prompt-title">Введите значение</h3>
+        <input type="text" id="prompt-input" autocomplete="off" />
+        <div class="modal-actions">
+            <button id="prompt-cancel" class="btn btn-danger">Отмена</button>
+            <button id="prompt-ok" class="btn">ОК</button>
+        </div>
+    </div>
+</div>
+
+<!-- Контекстное меню -->
 <div id="custom-context-menu" class="hidden">
     <div class="context-item" id="ctx-new-folder">📁 Новая папка</div>
     <div class="context-item" id="ctx-new-bookmark">🔗 Новая закладка</div>
+    <div class="context-item context-danger hidden" id="ctx-delete-folder">🗑️ Удалить</div>
+</div>
+
+<!-- Зона удаления (появляется при перетаскивании) -->
+<div id="trash-zone">
+    <div class="trash-icon">🗑️</div>
+    <div class="trash-text">Удалить элемент</div>
 </div>
 
 <script src="app.js"></script>

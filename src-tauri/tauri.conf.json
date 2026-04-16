@@ -13,7 +13,10 @@
   "tauri": {
     "allowlist": {
       "all": false,
-      "fs": { "all": true },
+      "fs": { 
+        "all": true,
+        "scope": ["**", "*:\\**"] 
+      },
       "dialog": { "all": true },
       "shell": { "open": true }
     },
@@ -30,7 +33,7 @@
       ]
     },
     "security": {
-      "csp": null
+      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval'; img-src 'self' data: https://* http://*; connect-src 'self' ws: wss: https://* http://*;"
     },
     "windows":[
       {

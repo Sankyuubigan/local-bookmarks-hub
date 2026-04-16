@@ -2,18 +2,19 @@
 
 const isTauri = !!window.__TAURI__;
 const listen = isTauri ? window.__TAURI__.event.listen : null;
-const { open, save } = isTauri ? window.__TAURI__.dialog : {};
+const { open, save, ask } = isTauri ? window.__TAURI__.dialog : {};
 const { readTextFile, writeTextFile } = isTauri ? window.__TAURI__.fs : {};
 const shellOpen = isTauri ? window.__TAURI__.shell.open : null;
 
 let db =[];
 let currentFolderId = 'root';
 let currentFilePath = localStorage.getItem('bookmarks_file_path') || null;
+let contextMenuTargetId = null;
 
 document.addEventListener('DOMContentLoaded', async () => {
     setupEventListeners();
-    await loadData();
     initLazyLoading();
+    await loadData();
     
     if (isTauri) {
         listen('new-bookmark', (event) => {
@@ -23,72 +24,155 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-function setupEventListeners() {
-    document.getElementById('btn-select-file').addEventListener('click', selectExportFile);
-    document.getElementById('btn-import-json').addEventListener('click', importJson);
-    document.getElementById('btn-new-folder').addEventListener('click', () => createNewFolder(currentFolderId));
-    document.getElementById('btn-delete-folder').addEventListener('click', deleteCurrentFolder);
-    
-    document.getElementById('search-input').addEventListener('input', () => {
-        const folder = findItemById(db, currentFolderId);
-        if (folder) renderChildren(folder.children ||[]);
+// --- КАСТОМНЫЙ PROMPT ---
+function customPrompt(title, defaultValue = '') {
+    return new Promise(resolve => {
+        const modal = document.getElementById('prompt-modal');
+        const input = document.getElementById('prompt-input');
+        const titleEl = document.getElementById('prompt-title');
+        
+        titleEl.textContent = title;
+        input.value = defaultValue;
+        modal.classList.remove('hidden');
+        input.focus();
+        
+        const cleanup = () => {
+            modal.classList.add('hidden');
+            document.getElementById('prompt-ok').onclick = null;
+            document.getElementById('prompt-cancel').onclick = null;
+            input.onkeydown = null;
+        };
+        
+        document.getElementById('prompt-ok').onclick = () => {
+            cleanup();
+            resolve(input.value);
+        };
+        
+        document.getElementById('prompt-cancel').onclick = () => {
+            cleanup();
+            resolve(null);
+        };
+        
+        input.onkeydown = (e) => {
+            if (e.key === 'Enter') { cleanup(); resolve(input.value); }
+            if (e.key === 'Escape') { cleanup(); resolve(null); }
+        };
     });
-    
-    document.getElementById('btn-delete-found').addEventListener('click', deleteFoundItems);
-    document.getElementById('bookmarks-grid').addEventListener('click', handleGridClick);
-    
-    document.addEventListener('contextmenu', (e) => {
-        e.preventDefault(); 
-        const menu = document.getElementById('custom-context-menu');
-        menu.style.left = e.pageX + 'px';
-        menu.style.top = e.pageY + 'px';
-        menu.classList.remove('hidden');
-    });
-    
-    document.addEventListener('click', () => {
-        document.getElementById('custom-context-menu').classList.add('hidden');
-    });
-    
-    document.getElementById('ctx-new-folder').addEventListener('click', () => createNewFolder(currentFolderId));
-    document.getElementById('ctx-new-bookmark').addEventListener('click', createNewBookmark);
 }
 
-async function loadData() {
+// --- СИСТЕМА ЛОГИРОВАНИЯ ---
+function systemLog(level, msg) {
     try {
-        if (currentFilePath && isTauri) {
-            const text = await readTextFile(currentFilePath);
-            db = JSON.parse(text);
-            document.getElementById('export-path').classList.remove('hidden');
-            document.getElementById('folder-path').textContent = currentFilePath;
-        } else {
-            const local = localStorage.getItem('bookmarks_db');
-            if (local) db = JSON.parse(local);
+        let logs = JSON.parse(localStorage.getItem('app_logs') || '[]');
+        logs.push({ time: new Date().toLocaleTimeString(), level, msg });
+        if (logs.length > 200) logs = logs.slice(-200);
+        localStorage.setItem('app_logs', JSON.stringify(logs));
+        
+        if (!document.getElementById('log-content').classList.contains('hidden')) {
+            renderLogs();
         }
-    } catch (e) {
-        console.error(e);
+    } catch (e) {}
+}
+
+function renderLogs() {
+    const terminal = document.getElementById('log-terminal');
+    const logs = JSON.parse(localStorage.getItem('app_logs') || '[]');
+    terminal.innerHTML = logs.map(log => {
+        let colorClass = '';
+        if (log.level === 'error') colorClass = 'log-error';
+        if (log.level === 'warn') colorClass = 'log-warn';
+        if (log.level === 'success') colorClass = 'log-success';
+        return `<div class="log-entry ${colorClass}">
+            <span class="log-time">[${log.time}]</span>
+            <span class="log-level">[${log.level.toUpperCase()}]</span>
+            <span>${log.msg}</span>
+        </div>`;
+    }).join('');
+    terminal.scrollTop = terminal.scrollHeight;
+}
+
+// --- ИНИЦИАЛИЗАЦИЯ И ЗАГРУЗКА ---
+async function loadData() {
+    systemLog('info', 'Запуск приложения. Проверка базы данных...');
+    
+    if (isTauri) {
+        if (currentFilePath) {
+            try {
+                const text = await readTextFile(currentFilePath);
+                db = JSON.parse(text);
+                systemLog('success', `БД успешно загружена: ${currentFilePath}`);
+                showMainUI();
+                return;
+            } catch (e) {
+                systemLog('error', `Не удалось прочитать файл БД: ${e.message || e}`);
+                currentFilePath = null;
+                localStorage.removeItem('bookmarks_file_path');
+            }
+        }
+    } else {
+        const local = localStorage.getItem('bookmarks_db');
+        if (local) {
+            db = JSON.parse(local);
+            showMainUI();
+            return;
+        }
     }
     
-    if (!db || db.length === 0 || !db.find(f => f.id === 'root')) {
-        db =[
-            { id: 'root', type: 'folder', title: 'Главная', children: [] },
-            { id: 'inbox', type: 'folder', title: '📥 Входящие', children:[] }
-        ];
+    showWelcomeScreen();
+}
+
+function showMainUI() {
+    document.getElementById('welcome-screen').classList.add('hidden');
+    document.getElementById('log-content').classList.add('hidden');
+    document.getElementById('sidebar').classList.remove('hidden');
+    document.getElementById('main-content').classList.remove('hidden');
+    document.getElementById('folder-path').textContent = currentFilePath || 'Локальное хранилище';
+    
+    if (!Array.isArray(db)) db =[];
+    
+    let needsSave = false;
+    if (!db.find(f => f.id === 'root')) {
+        db.unshift({ id: 'root', type: 'folder', title: 'Главная', children:[] });
+        needsSave = true;
+    }
+    if (!db.find(f => f.id === 'inbox')) {
+        db.push({ id: 'inbox', type: 'folder', title: '📥 Входящие', children:[] });
+        needsSave = true;
+    }
+    
+    if (needsSave && currentFilePath) {
+        saveData();
     }
     
     renderFolders();
     openFolder('root');
 }
 
+function showWelcomeScreen() {
+    document.getElementById('welcome-screen').classList.remove('hidden');
+    document.getElementById('sidebar').classList.add('hidden');
+    document.getElementById('main-content').classList.add('hidden');
+    document.getElementById('log-content').classList.add('hidden');
+    
+    if (currentFilePath) {
+        document.getElementById('btn-welcome-cancel').classList.remove('hidden');
+    } else {
+        document.getElementById('btn-welcome-cancel').classList.add('hidden');
+    }
+}
+
 async function saveData() {
-    try {
-        localStorage.setItem('bookmarks_db', JSON.stringify(db));
-        if (currentFilePath && isTauri) {
+    if (isTauri && currentFilePath) {
+        try {
             await writeTextFile(currentFilePath, JSON.stringify(db, null, 2));
-            showExportStatus('✓ Файл обновлен');
+            showExportStatus('✓ Файл сохранен');
+            systemLog('info', 'Изменения успешно сохранены в файл.');
+        } catch (e) {
+            showExportStatus('❌ Ошибка сохранения');
+            systemLog('error', `Ошибка при сохранении: ${e.message || e}`);
         }
-    } catch (e) {
-        console.error(e);
-        showExportStatus('❌ Ошибка сохранения');
+    } else if (!isTauri) {
+        localStorage.setItem('bookmarks_db', JSON.stringify(db));
     }
 }
 
@@ -99,53 +183,239 @@ function showExportStatus(msg) {
     setTimeout(() => el.classList.add('hidden'), 2000);
 }
 
-async function selectExportFile() {
-    if (!isTauri) return alert('Доступно только в Tauri');
-    try {
-        const selected = await save({
-            filters: [{ name: 'JSON', extensions: ['json'] }]
-        });
-        if (selected) {
-            currentFilePath = selected;
-            localStorage.setItem('bookmarks_file_path', currentFilePath);
-            document.getElementById('export-path').classList.remove('hidden');
-            document.getElementById('folder-path').textContent = currentFilePath;
-            await saveData();
+// --- ОБРАБОТЧИКИ СОБЫТИЙ ---
+function setupEventListeners() {
+    document.getElementById('btn-welcome-open').addEventListener('click', async () => {
+        if (!isTauri) return alert('Доступно только в Tauri');
+        try {
+            const selected = await open({ filters: [{ name: 'JSON', extensions: ['json'] }] });
+            if (selected) {
+                currentFilePath = selected;
+                localStorage.setItem('bookmarks_file_path', currentFilePath);
+                await loadData();
+            }
+        } catch (e) {
+            systemLog('error', `Ошибка выбора файла: ${e.message || e}`);
         }
-    } catch (e) {
-        console.error(e);
+    });
+
+    document.getElementById('btn-welcome-create').addEventListener('click', async () => {
+        if (!isTauri) return alert('Доступно только в Tauri');
+        try {
+            const selected = await save({ filters:[{ name: 'JSON', extensions: ['json'] }] });
+            if (selected) {
+                currentFilePath = selected;
+                localStorage.setItem('bookmarks_file_path', currentFilePath);
+                db =[
+                    { id: 'root', type: 'folder', title: 'Главная', children: [] },
+                    { id: 'inbox', type: 'folder', title: '📥 Входящие', children:[] }
+                ];
+                await saveData();
+                showMainUI();
+            }
+        } catch (e) {
+            systemLog('error', `Ошибка создания файла: ${e.message || e}`);
+        }
+    });
+    
+    document.getElementById('btn-welcome-cancel').addEventListener('click', showMainUI);
+    
+    document.getElementById('gear-btn').addEventListener('click', () => {
+        document.getElementById('main-content').classList.add('hidden');
+        document.getElementById('welcome-screen').classList.add('hidden');
+        document.getElementById('sidebar').classList.add('hidden');
+        document.getElementById('log-content').classList.remove('hidden');
+        renderLogs();
+    });
+    
+    document.getElementById('btn-close-logs').addEventListener('click', () => {
+        document.getElementById('log-content').classList.add('hidden');
+        if (currentFilePath) {
+            showMainUI();
+        } else {
+            showWelcomeScreen();
+        }
+    });
+    
+    document.getElementById('btn-clear-logs').addEventListener('click', () => {
+        localStorage.removeItem('app_logs');
+        renderLogs();
+    });
+    
+    document.getElementById('btn-copy-logs').addEventListener('click', () => {
+        const text = document.getElementById('log-terminal').innerText;
+        navigator.clipboard.writeText(text);
+        alert('Логи скопированы!');
+    });
+
+    document.getElementById('btn-change-db').addEventListener('click', showWelcomeScreen);
+    document.getElementById('btn-import-json').addEventListener('click', importJson);
+    document.getElementById('btn-new-folder').addEventListener('click', () => createNewFolder(currentFolderId));
+    
+    document.getElementById('search-input').addEventListener('input', () => {
+        const folder = findItemById(db, currentFolderId);
+        if (folder) renderChildren(folder.children ||[]);
+    });
+    document.getElementById('btn-delete-found').addEventListener('click', deleteFoundItems);
+    
+    document.getElementById('bookmarks-grid').addEventListener('click', handleGridClick);
+
+    // Контекстное меню
+    document.addEventListener('click', () => {
+        document.getElementById('custom-context-menu').classList.add('hidden');
+    });
+
+    document.getElementById('main-content').addEventListener('contextmenu', (e) => {
+        if (e.target.closest('.video-card') || e.target.closest('.compact-card')) return;
+        e.preventDefault();
+        showContextMenu(e.pageX, e.pageY, currentFolderId, false);
+    });
+
+    document.getElementById('ctx-new-folder').addEventListener('click', () => {
+        if (contextMenuTargetId) createNewFolder(contextMenuTargetId);
+    });
+    document.getElementById('ctx-new-bookmark').addEventListener('click', () => {
+        if (contextMenuTargetId) createNewBookmark(contextMenuTargetId);
+    });
+    document.getElementById('ctx-delete-folder').addEventListener('click', () => {
+        if (contextMenuTargetId) deleteAnyItem(contextMenuTargetId);
+    });
+
+    // Зона удаления (Trash Zone)
+    const trashZone = document.getElementById('trash-zone');
+    trashZone.addEventListener('dragover', e => {
+        e.preventDefault();
+        trashZone.classList.add('drag-over');
+    });
+    trashZone.addEventListener('dragleave', () => {
+        trashZone.classList.remove('drag-over');
+    });
+    trashZone.addEventListener('drop', async e => {
+        e.preventDefault();
+        trashZone.classList.remove('drag-over');
+        document.body.classList.remove('is-dragging');
+        const id = e.dataTransfer.getData('text/plain');
+        if (id) {
+            await deleteAnyItem(id);
+        }
+    });
+}
+
+function showContextMenu(x, y, targetId, showDelete) {
+    contextMenuTargetId = targetId;
+    const menu = document.getElementById('custom-context-menu');
+    menu.style.left = x + 'px';
+    menu.style.top = y + 'px';
+    menu.classList.remove('hidden');
+
+    const delBtn = document.getElementById('ctx-delete-folder');
+    if (showDelete && targetId !== 'root' && targetId !== 'inbox') {
+        delBtn.classList.remove('hidden');
+    } else {
+        delBtn.classList.add('hidden');
     }
 }
 
+// --- ИМПОРТ И WS ---
 async function importJson() {
     if (!isTauri) return alert('Доступно только в Tauri');
     try {
-        const selected = await open({
-            filters: [{ name: 'JSON', extensions: ['json'] }]
-        });
+        const selected = await open({ filters: [{ name: 'JSON', extensions: ['json'] }] });
         if (selected) {
+            systemLog('info', `Начато чтение и обработка файла: ${selected} ...`);
+            await new Promise(r => setTimeout(r, 50));
+            
             const text = await readTextFile(selected);
             const data = JSON.parse(text);
             
+            let importedChildren =[];
+            
+            if (Array.isArray(data) && data.length > 0 && data[0].type === 'folder') {
+                importedChildren = data;
+            } else {
+                importedChildren = extractBookmarksIterative(data);
+                if (importedChildren.length === 0) {
+                    throw new Error("Не найдено поддерживаемых закладок в выбранном файле");
+                }
+            }
+
             const newFolder = {
                 id: 'folder_' + Date.now(),
                 type: 'folder',
-                title: '📥 Импорт',
-                children: Array.isArray(data) ? data : (data.tree ||[])
+                title: '📥 Импорт ' + new Date().toLocaleTimeString('ru-RU', {hour: '2-digit', minute:'2-digit'}),
+                children: importedChildren
             };
-            
             db.push(newFolder);
             await saveData();
             renderFolders();
             openFolder(newFolder.id);
+            systemLog('success', `Успешный импорт из файла: ${selected}. Найдено элементов: ${importedChildren.length}`);
         }
     } catch (e) {
-        console.error(e);
-        alert('Ошибка импорта: ' + e.message);
+        systemLog('error', `Ошибка импорта: ${e.message || e}`);
+        alert('Ошибка импорта: ' + (e.message || e));
     }
 }
 
+function extractBookmarksIterative(rootNode) {
+    let items = [];
+    let stack = [rootNode];
+
+    while (stack.length > 0) {
+        let node = stack.pop();
+
+        if (Array.isArray(node)) {
+            for (let i = node.length - 1; i >= 0; i--) {
+                stack.push(node[i]);
+            }
+        } else if (typeof node === 'object' && node !== null) {
+            
+            let isPlaylist = node._type === 'playlist';
+            let itemUrl = node.webpage_url || node.url;
+            
+            if (node.ie_key === 'Youtube' && node.id) {
+                itemUrl = 'https://www.youtube.com/watch?v=' + node.id;
+            }
+
+            if (!isPlaylist && typeof itemUrl === 'string' && itemUrl.startsWith('http')) {
+                if (!itemUrl.includes('ytimg.com/vi/') && !itemUrl.includes('ggpht.com/')) {
+                    
+                    let rawDate = node.upload_date || node.uploadDate || null;
+                    if (rawDate && /^\d{8}$/.test(rawDate)) {
+                        rawDate = rawDate.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3');
+                    } else if (node.timestamp) {
+                        const d = new Date(node.timestamp * 1000);
+                        rawDate = d.toISOString().split('T')[0];
+                    }
+
+                    items.push({
+                        id: 'bm_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9),
+                        type: (itemUrl.includes('youtube.com') || itemUrl.includes('youtu.be')) ? 'youtube' : 'page',
+                        url: itemUrl,
+                        title: node.title || node.fulltitle || node.name || 'Без названия',
+                        channel: node.uploader || node.channel || '',
+                        uploadDate: rawDate,
+                        watched: node.watched || false
+                    });
+                }
+            }
+
+            for (let key in node) {
+                if (key !== 'thumbnails' && key !== 'formats' && key !== 'subtitles' && key !== 'automatic_captions' && key !== 'url' && typeof node[key] === 'object') {
+                    stack.push(node[key]);
+                }
+            }
+        }
+    }
+    return items;
+}
+
 function handleAddBookmark(bookmark) {
+    if (!currentFilePath && isTauri) {
+        systemLog('error', 'Получена закладка из расширения, но БД не выбрана! Закладка проигнорирована.');
+        return;
+    }
+    
     let inbox = findItemById(db, 'inbox');
     if (!inbox) {
         inbox = { id: 'inbox', type: 'folder', title: '📥 Входящие', children:[] };
@@ -155,10 +425,13 @@ function handleAddBookmark(bookmark) {
     inbox.children.unshift(bookmark);
     saveData();
     
+    systemLog('success', `Получена новая закладка: ${bookmark.title}`);
+    
     if (currentFolderId === 'inbox') openFolder('inbox');
     renderFolders();
 }
 
+// --- ЛОГИКА ПАПОК И РЕНДЕРИНГА ---
 function findItemById(nodes, id) {
     for (let node of nodes) {
         if (node.id === id) return node;
@@ -191,15 +464,33 @@ function renderFolders() {
             div.className = 'folder ' + (node.id === currentFolderId ? 'active' : '');
             div.style.paddingLeft = `${level * 15 + 10}px`;
             
+            div.draggable = true;
+            div.addEventListener('dragstart', e => {
+                e.stopPropagation();
+                e.dataTransfer.setData('text/plain', node.id);
+                document.body.classList.add('is-dragging');
+            });
+            div.addEventListener('dragend', () => {
+                document.body.classList.remove('is-dragging');
+            });
+
             div.addEventListener('dragover', e => { e.preventDefault(); div.classList.add('drag-over'); });
             div.addEventListener('dragleave', () => div.classList.remove('drag-over'));
             div.addEventListener('drop', e => {
                 e.preventDefault();
+                e.stopPropagation();
                 div.classList.remove('drag-over');
+                document.body.classList.remove('is-dragging');
                 const itemId = e.dataTransfer.getData('text/plain');
                 moveItemToFolder(itemId, node.id);
             });
             
+            div.addEventListener('contextmenu', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                showContextMenu(e.pageX, e.pageY, node.id, true);
+            });
+
             div.innerHTML = `<span>📁</span> <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${node.title}</span>`;
             div.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -218,6 +509,10 @@ function renderFolders() {
 
 function moveItemToFolder(itemId, targetFolderId) {
     if (itemId === targetFolderId) return;
+    if (itemId === 'root' || itemId === 'inbox') {
+        alert('Нельзя перемещать системные папки.');
+        return;
+    }
     
     let parent = findParentFolder(db, itemId);
     if (!parent) return;
@@ -232,7 +527,10 @@ function moveItemToFolder(itemId, targetFolderId) {
             if (node.children) node.children.forEach(checkDescendant);
         }
         checkDescendant(item);
-        if (isDescendant) return alert('Нельзя переместить папку саму в себя.');
+        if (isDescendant) {
+            alert('Нельзя переместить папку саму в себя или в свои подпапки.');
+            return;
+        }
     }
     
     parent.children.splice(itemIndex, 1);
@@ -254,11 +552,6 @@ function openFolder(folderId) {
     if (!folder) return;
     
     document.getElementById('current-folder-name').innerText = folder.title;
-    
-    const delBtn = document.getElementById('btn-delete-folder');
-    if (folderId === 'root' || folderId === 'inbox') delBtn.classList.add('hidden');
-    else delBtn.classList.remove('hidden');
-    
     renderChildren(folder.children ||[]);
 }
 
@@ -295,13 +588,26 @@ function renderChildren(items) {
         return;
     }
     
+    const fragment = document.createDocumentFragment();
+    
     filtered.forEach(item => {
         let card;
         if (item.type === 'folder') {
             card = document.createElement('div');
             card.className = 'compact-card folder-card';
             card.draggable = true;
-            card.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', item.id));
+            card.addEventListener('dragstart', e => {
+                e.dataTransfer.setData('text/plain', item.id);
+                document.body.classList.add('is-dragging');
+            });
+            card.addEventListener('dragend', () => {
+                document.body.classList.remove('is-dragging');
+            });
+            card.addEventListener('contextmenu', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                showContextMenu(e.pageX, e.pageY, item.id, true);
+            });
             card.innerHTML = `
                 <div class="compact-icon action-open" data-id="${item.id}">📁</div>
                 <div class="compact-title action-open" data-id="${item.id}">${item.title}</div>
@@ -313,14 +619,22 @@ function renderChildren(items) {
         } else {
             card = createBookmarkCard(item);
         }
-        grid.appendChild(card);
+        fragment.appendChild(card);
     });
     
+    grid.appendChild(fragment);
     observeImages(grid);
 }
 
-function deleteFoundItems() {
-    if (confirm('Удалить все найденные элементы?')) {
+async function deleteFoundItems() {
+    let confirmed = false;
+    if (isTauri && ask) {
+        confirmed = await ask('Удалить все найденные элементы?', { title: 'Подтверждение', type: 'warning' });
+    } else {
+        confirmed = confirm('Удалить все найденные элементы?');
+    }
+
+    if (confirmed) {
         const query = document.getElementById('search-input').value.toLowerCase().trim();
         if (!query) return;
         
@@ -344,7 +658,13 @@ function deleteFoundItems() {
 function createBookmarkCard(item) {
     const card = document.createElement('div');
     card.draggable = true; 
-    card.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', item.id));
+    card.addEventListener('dragstart', e => {
+        e.dataTransfer.setData('text/plain', item.id);
+        document.body.classList.add('is-dragging');
+    });
+    card.addEventListener('dragend', () => {
+        document.body.classList.remove('is-dragging');
+    });
 
     if (item.type === 'youtube') {
         card.className = 'video-card ' + (item.watched ? 'watched' : '');
@@ -386,9 +706,10 @@ function createBookmarkCard(item) {
 function extractYouTubeId(url) {
     try {
         let urlObj = new URL(url);
-        if(urlObj.hostname.includes('youtu.be')) return urlObj.pathname.slice(1);
-        if(urlObj.pathname.includes('/shorts/')) return urlObj.pathname.split('/shorts/')[1];
-        return urlObj.searchParams.get('v');
+        if (urlObj.hostname.includes('youtu.be')) return urlObj.pathname.slice(1).split('?')[0];
+        if (urlObj.pathname.includes('/shorts/')) return urlObj.pathname.split('/shorts/')[1].split('?')[0];
+        if (urlObj.pathname.includes('/live/')) return urlObj.pathname.split('/live/')[1].split('?')[0];
+        return urlObj.searchParams.get('v') || '';
     } catch(e) { return ''; }
 }
 
@@ -409,7 +730,7 @@ function handleGridClick(e) {
     }
     else if (target.classList.contains('action-toggle')) toggleWatched(id);
     else if (target.classList.contains('action-edit')) renameItem(id);
-    else if (target.classList.contains('action-delete')) deleteItem(id);
+    else if (target.classList.contains('action-delete')) deleteAnyItem(id);
 }
 
 function handleOpenLink(itemId, url) {
@@ -433,10 +754,10 @@ function toggleWatched(itemId) {
     }
 }
 
-function renameItem(itemId) {
+async function renameItem(itemId) {
     const item = findItemById(db, itemId);
     if (item) {
-        const newTitle = prompt('Введите новое название:', item.title);
+        const newTitle = await customPrompt('Введите новое название:', item.title);
         if (newTitle) {
             item.title = newTitle;
             saveData();
@@ -445,17 +766,8 @@ function renameItem(itemId) {
     }
 }
 
-function deleteItem(itemId) {
-    const parent = findParentFolder(db, itemId);
-    if (parent) {
-        parent.children = parent.children.filter(i => i.id !== itemId);
-        saveData();
-        openFolder(currentFolderId);
-    }
-}
-
-function createNewFolder(parentId) {
-    const title = prompt('Введите название папки:');
+async function createNewFolder(parentId) {
+    const title = await customPrompt('Введите название папки:');
     if (!title) return;
     
     const parent = findItemById(db, parentId);
@@ -466,16 +778,16 @@ function createNewFolder(parentId) {
     
     saveData();
     renderFolders();
-    openFolder(parentId);
+    openFolder(currentFolderId);
 }
 
-function createNewBookmark() {
-    let url = prompt('Введите ссылку (URL):');
+async function createNewBookmark(parentId) {
+    let url = await customPrompt('Введите ссылку (URL):');
     if(!url) return;
-    let title = prompt('Введите название:');
+    let title = await customPrompt('Введите название:');
     if(!title) title = url;
 
-    const folder = findItemById(db, currentFolderId);
+    const folder = findItemById(db, parentId);
     if (!folder) return;
     
     if (!folder.children) folder.children =[];
@@ -490,15 +802,34 @@ function createNewBookmark() {
     openFolder(currentFolderId);
 }
 
-function deleteCurrentFolder() {
-    if (currentFolderId === 'root' || currentFolderId === 'inbox') return;
-    
-    if (confirm('Удалить эту папку?')) {
-        const parent = findParentFolder(db, currentFolderId);
+async function deleteAnyItem(id) {
+    if (id === 'root' || id === 'inbox') return;
+
+    let confirmed = false;
+    if (isTauri && ask) {
+        confirmed = await ask('Удалить этот элемент?', { title: 'Подтверждение', type: 'warning' });
+    } else {
+        confirmed = confirm('Удалить этот элемент?');
+    }
+
+    if (confirmed) {
+        const parent = findParentFolder(db, id);
         if (parent) {
-            parent.children = parent.children.filter(f => f.id !== currentFolderId);
-            saveData();
-            openFolder(parent.id);
+            parent.children = parent.children.filter(i => i.id !== id);
+        } else {
+            const rootIndex = db.findIndex(f => f.id === id);
+            if (rootIndex !== -1) {
+                db.splice(rootIndex, 1);
+            }
+        }
+        
+        saveData();
+        
+        // Если мы удалили текущую папку, возвращаемся в корень
+        if (id === currentFolderId) {
+            openFolder('root');
+        } else {
+            openFolder(currentFolderId);
         }
     }
 }
@@ -512,6 +843,10 @@ function initLazyLoading() {
                     const img = entry.target;
                     const src = img.dataset.src;
                     if (src) {
+                        img.onerror = () => {
+                            systemLog('warn', `Не удалось загрузить превью для видео: ${src}`);
+                            img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+                        };
                         img.src = src;
                         img.classList.add('loaded');
                         observer.unobserve(img);

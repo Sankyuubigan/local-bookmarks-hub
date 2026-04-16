@@ -11,6 +11,19 @@ function extractVideoId(url) {
     }
 }
 
+async function getUploadDateFromYouTubeAPI(videoId) {
+    const API_KEY = 'AIzaSyB0_DOI16taq4-cMEf5oJ9E81loxwDDZ40';
+    if (!API_KEY || API_KEY === 'ВАШ_API_КЛЮЧ_ЗДЕСЬ') return null;
+    try {
+        const url = `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${videoId}&key=${API_KEY}`;
+        const response = await fetch(url, { method: 'GET', headers: { 'Accept': 'application/json' } });
+        if (!response.ok) return null;
+        const data = await response.json();
+        if (data.items && data.items.length > 0) return data.items[0].snippet.publishedAt.split('T')[0];
+    } catch (err) {}
+    return null;
+}
+
 async function getUploadDateFromInvidious(videoId) {
     const instances =['https://invidious.fdn.fr', 'https://invidious.snopyta.org', 'https://yewtu.be'];
     for (const baseUrl of instances) {
@@ -25,15 +38,36 @@ async function getUploadDateFromInvidious(videoId) {
     return null;
 }
 
+async function getUploadDateFromPiped(videoId) {
+    const instances =['https://pipedapi.kavin.rocks', 'https://pipedapi.moom.top', 'https://api.piped.yt'];
+    for (const baseUrl of instances) {
+        try {
+            const response = await fetch(`${baseUrl}/streams/${videoId}`, { headers: { 'Accept': 'application/json' } });
+            if (!response.ok) continue;
+            const data = await response.json();
+            if (data.uploaded) return data.uploaded.split('T')[0];
+        } catch (err) {}
+    }
+    return null;
+}
+
 function getUploadDateFromContext() {
     return (lastContextData && lastContextData.dateText) ? lastContextData.dateText : null;
 }
 
 async function getUploadDate(videoId) {
-    let date = await getUploadDateFromInvidious(videoId);
+    let date = await getUploadDateFromYouTubeAPI(videoId);
+    if (date) return { date, source: 'YouTube API' };
+    
+    date = await getUploadDateFromInvidious(videoId);
     if (date) return { date, source: 'Invidious API' };
+    
+    date = await getUploadDateFromPiped(videoId);
+    if (date) return { date, source: 'Piped API' };
+    
     date = getUploadDateFromContext();
     if (date) return { date, source: 'Контекст страницы' };
+    
     return { date: null, source: 'нет' };
 }
 
