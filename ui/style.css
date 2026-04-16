@@ -101,6 +101,8 @@ body {
     font-size: 14px;
 }
 
+.folder span { pointer-events: none; } /* Важно для Drag&Drop */
+
 .folder:hover { 
     background: rgba(255, 255, 255, 0.08); 
     color: #fff;
@@ -188,6 +190,7 @@ body {
 
 .folder-card { background: #1e1e1e; border: 1px solid #333; }
 .folder-card:hover { background: #2a2a2a; }
+.folder-card.drag-over { border: 1px dashed #3ea6ff; background: rgba(62, 166, 255, 0.1); }
 
 .compact-icon {
     width: 24px; height: 24px; border-radius: 4px; background: #383838;
@@ -219,14 +222,16 @@ body {
 
 .hidden { display: none !important; }
 
+/* КОНТЕКСТНОЕ МЕНЮ */
 #custom-context-menu {
     position: absolute; background: #282828; border: 1px solid #383838;
     border-radius: 8px; padding: 5px 0; box-shadow: 0 4px 12px rgba(0,0,0,0.5);
     z-index: 1000; min-width: 180px;
 }
-.context-item { padding: 10px 15px; cursor: pointer; font-size: 14px; color: #f1f1f1; }
+.context-item { padding: 8px 15px; cursor: pointer; font-size: 14px; color: #f1f1f1; }
 .context-item:hover { background: #383838; }
-.context-danger { color: #ff5555; border-top: 1px solid #383838; }
+.context-separator { height: 1px; background: #444; margin: 4px 0; }
+.context-danger { color: #ff5555; }
 .context-danger:hover { background: #ff4444 !important; color: white; }
 
 #export-section {
@@ -281,7 +286,7 @@ body {
 /* ЗОНА УДАЛЕНИЯ (TRASH ZONE) */
 #trash-zone {
     position: fixed;
-    right: -120px; /* Скрыта за экраном */
+    right: -120px;
     top: 0;
     bottom: 0;
     width: 100px;
@@ -296,27 +301,15 @@ body {
     border-left: 2px dashed #ff4444;
 }
 
-body.is-dragging #trash-zone {
-    right: 0; /* Появляется при перетаскивании */
-}
-
-#trash-zone.drag-over {
-    background: rgba(255, 0, 0, 0.95);
-    width: 120px;
-}
-
-.trash-icon {
-    font-size: 40px;
-    margin-bottom: 15px;
-    pointer-events: none;
-}
-
+body.is-dragging #trash-zone { right: 0; }
+#trash-zone.drag-over { background: rgba(255, 0, 0, 0.95); width: 120px; }
+.trash-icon { font-size: 40px; margin-bottom: 15px; pointer-events: none; }
 .trash-text {
-    font-size: 16px;
-    font-weight: bold;
-    pointer-events: none;
-    writing-mode: vertical-rl;
-    text-orientation: mixed;
-    transform: rotate(180deg);
-    letter-spacing: 2px;
+    font-size: 16px; font-weight: bold; pointer-events: none;
+    writing-mode: vertical-rl; text-orientation: mixed;
+    transform: rotate(180deg); letter-spacing: 2px;
 }
+
+/* ЗАЩИТА ОТ МЕРЦАНИЯ ПРИ ПЕРЕТАСКИВАНИИ */
+body.is-dragging .folder * { pointer-events: none; }
+body.is-dragging .folder-card * { pointer-events: none; }

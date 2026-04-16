@@ -9,7 +9,11 @@ const shellOpen = isTauri ? window.__TAURI__.shell.open : null;
 let db =[];
 let currentFolderId = 'root';
 let currentFilePath = localStorage.getItem('bookmarks_file_path') || null;
+
+// Переменные для контекстного меню и буфера обмена
 let contextMenuTargetId = null;
+let contextMenuTargetType = null; // 'folder', 'bookmark', 'space'
+let clipboard = null; // { action: 'cut'|'copy', item: {...} }
 
 document.addEventListener('DOMContentLoaded', async () => {
     setupEventListeners();
@@ -188,7 +192,7 @@ function setupEventListeners() {
     document.getElementById('btn-welcome-open').addEventListener('click', async () => {
         if (!isTauri) return alert('Доступно только в Tauri');
         try {
-            const selected = await open({ filters: [{ name: 'JSON', extensions: ['json'] }] });
+            const selected = await open({ filters:[{ name: 'JSON', extensions: ['json'] }] });
             if (selected) {
                 currentFilePath = selected;
                 localStorage.setItem('bookmarks_file_path', currentFilePath);
@@ -260,7 +264,7 @@ function setupEventListeners() {
     
     document.getElementById('bookmarks-grid').addEventListener('click', handleGridClick);
 
-    // Контекстное меню
+    // --- КОНТЕКСТНОЕ МЕНЮ ---
     document.addEventListener('click', () => {
         document.getElementById('custom-context-menu').classList.add('hidden');
     });
@@ -268,24 +272,63 @@ function setupEventListeners() {
     document.getElementById('main-content').addEventListener('contextmenu', (e) => {
         if (e.target.closest('.video-card') || e.target.closest('.compact-card')) return;
         e.preventDefault();
-        showContextMenu(e.pageX, e.pageY, currentFolderId, false);
+        showContextMenu(e, currentFolderId, 'space');
     });
 
     document.getElementById('ctx-new-folder').addEventListener('click', () => {
-        if (contextMenuTargetId) createNewFolder(contextMenuTargetId);
+        let target = (contextMenuTargetType === 'folder') ? contextMenuTargetId : currentFolderId;
+        createNewFolder(target);
     });
     document.getElementById('ctx-new-bookmark').addEventListener('click', () => {
-        if (contextMenuTargetId) createNewBookmark(contextMenuTargetId);
+        let target = (contextMenuTargetType === 'folder') ? contextMenuTargetId : currentFolderId;
+        createNewBookmark(target);
     });
-    document.getElementById('ctx-delete-folder').addEventListener('click', () => {
+    document.getElementById('ctx-rename').addEventListener('click', () => {
+        if (contextMenuTargetId) renameItem(contextMenuTargetId);
+    });
+    document.getElementById('ctx-delete').addEventListener('click', () => {
         if (contextMenuTargetId) deleteAnyItem(contextMenuTargetId);
     });
+    document.getElementById('ctx-cut').addEventListener('click', () => {
+        if (contextMenuTargetId) {
+            let item = findItemById(db, contextMenuTargetId);
+            if (item) clipboard = { action: 'cut', item: item };
+        }
+    });
+    document.getElementById('ctx-copy').addEventListener('click', () => {
+        if (contextMenuTargetId) {
+            let item = findItemById(db, contextMenuTargetId);
+            if (item) clipboard = { action: 'copy', item: JSON.parse(JSON.stringify(item)) };
+        }
+    });
+    document.getElementById('ctx-paste').addEventListener('click', () => {
+        if (!clipboard) return;
+        let targetFolderId = (contextMenuTargetType === 'folder') ? contextMenuTargetId : currentFolderId;
+        
+        if (clipboard.action === 'cut') {
+            moveItemToFolder(clipboard.item.id, targetFolderId);
+            clipboard = null;
+        } else if (clipboard.action === 'copy') {
+            let newItem = regenerateIds(JSON.parse(JSON.stringify(clipboard.item)));
+            let targetFolder = findItemById(db, targetFolderId);
+            if (!targetFolder.children) targetFolder.children =[];
+            targetFolder.children.unshift(newItem);
+            saveData();
+            renderFolders();
+            openFolder(currentFolderId);
+        }
+    });
 
-    // Зона удаления (Trash Zone)
+    // --- ЗОНА УДАЛЕНИЯ (TRASH ZONE) ---
     const trashZone = document.getElementById('trash-zone');
-    trashZone.addEventListener('dragover', e => {
+    trashZone.addEventListener('dragenter', e => {
         e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
         trashZone.classList.add('drag-over');
+    });
+    trashZone.addEventListener('dragover', e => {
+        e.preventDefault(); // Обязательно для разрешения сброса
+        e.dataTransfer.dropEffect = 'move';
     });
     trashZone.addEventListener('dragleave', () => {
         trashZone.classList.remove('drag-over');
@@ -294,26 +337,47 @@ function setupEventListeners() {
         e.preventDefault();
         trashZone.classList.remove('drag-over');
         document.body.classList.remove('is-dragging');
-        const id = e.dataTransfer.getData('text/plain');
-        if (id) {
-            await deleteAnyItem(id);
-        }
+        const id = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text');
+        if (id) await deleteAnyItem(id);
     });
 }
 
-function showContextMenu(x, y, targetId, showDelete) {
+function showContextMenu(e, targetId, targetType) {
     contextMenuTargetId = targetId;
+    contextMenuTargetType = targetType;
+
     const menu = document.getElementById('custom-context-menu');
-    menu.style.left = x + 'px';
-    menu.style.top = y + 'px';
+    menu.style.left = e.pageX + 'px';
+    menu.style.top = e.pageY + 'px';
     menu.classList.remove('hidden');
 
-    const delBtn = document.getElementById('ctx-delete-folder');
-    if (showDelete && targetId !== 'root' && targetId !== 'inbox') {
-        delBtn.classList.remove('hidden');
-    } else {
-        delBtn.classList.add('hidden');
+    const isSystem = (targetId === 'root' || targetId === 'inbox');
+    const isSpace = (targetType === 'space');
+    const isFolder = (targetType === 'folder');
+
+    // Видимость пунктов
+    document.getElementById('ctx-new-folder').style.display = (isFolder || isSpace) ? 'block' : 'none';
+    document.getElementById('ctx-new-bookmark').style.display = (isFolder || isSpace) ? 'block' : 'none';
+    
+    document.getElementById('ctx-rename').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
+    document.getElementById('ctx-delete').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
+    
+    document.getElementById('ctx-cut').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
+    document.getElementById('ctx-copy').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
+    
+    document.getElementById('ctx-paste').style.display = ((isFolder || isSpace) && clipboard) ? 'block' : 'none';
+
+    // Разделители
+    document.getElementById('ctx-sep-1').style.display = (isFolder || isSpace) ? 'block' : 'none';
+    document.getElementById('ctx-sep-2').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
+}
+
+function regenerateIds(node) {
+    node.id = (node.type === 'folder' ? 'folder_' : 'bm_') + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+    if (node.children) {
+        node.children.forEach(regenerateIds);
     }
+    return node;
 }
 
 // --- ИМПОРТ И WS ---
@@ -466,29 +530,38 @@ function renderFolders() {
             
             div.draggable = true;
             div.addEventListener('dragstart', e => {
-                e.stopPropagation();
+                e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', node.id);
+                e.dataTransfer.setData('text', node.id); // Для совместимости
                 document.body.classList.add('is-dragging');
             });
             div.addEventListener('dragend', () => {
                 document.body.classList.remove('is-dragging');
             });
 
-            div.addEventListener('dragover', e => { e.preventDefault(); div.classList.add('drag-over'); });
+            div.addEventListener('dragenter', e => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                div.classList.add('drag-over');
+            });
+            div.addEventListener('dragover', e => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+            });
             div.addEventListener('dragleave', () => div.classList.remove('drag-over'));
             div.addEventListener('drop', e => {
                 e.preventDefault();
                 e.stopPropagation();
                 div.classList.remove('drag-over');
                 document.body.classList.remove('is-dragging');
-                const itemId = e.dataTransfer.getData('text/plain');
+                const itemId = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text');
                 moveItemToFolder(itemId, node.id);
             });
             
             div.addEventListener('contextmenu', e => {
                 e.preventDefault();
                 e.stopPropagation();
-                showContextMenu(e.pageX, e.pageY, node.id, true);
+                showContextMenu(e, node.id, 'folder');
             });
 
             div.innerHTML = `<span>📁</span> <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${node.title}</span>`;
@@ -597,16 +670,31 @@ function renderChildren(items) {
             card.className = 'compact-card folder-card';
             card.draggable = true;
             card.addEventListener('dragstart', e => {
+                e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', item.id);
+                e.dataTransfer.setData('text', item.id);
                 document.body.classList.add('is-dragging');
             });
             card.addEventListener('dragend', () => {
                 document.body.classList.remove('is-dragging');
             });
+            
+            card.addEventListener('dragenter', e => { e.preventDefault(); card.classList.add('drag-over'); });
+            card.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+            card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+            card.addEventListener('drop', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                card.classList.remove('drag-over');
+                document.body.classList.remove('is-dragging');
+                const dragId = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text');
+                moveItemToFolder(dragId, item.id);
+            });
+
             card.addEventListener('contextmenu', e => {
                 e.preventDefault();
                 e.stopPropagation();
-                showContextMenu(e.pageX, e.pageY, item.id, true);
+                showContextMenu(e, item.id, 'folder');
             });
             card.innerHTML = `
                 <div class="compact-icon action-open" data-id="${item.id}">📁</div>
@@ -659,11 +747,19 @@ function createBookmarkCard(item) {
     const card = document.createElement('div');
     card.draggable = true; 
     card.addEventListener('dragstart', e => {
+        e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', item.id);
+        e.dataTransfer.setData('text', item.id);
         document.body.classList.add('is-dragging');
     });
     card.addEventListener('dragend', () => {
         document.body.classList.remove('is-dragging');
+    });
+    
+    card.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        showContextMenu(e, item.id, 'bookmark');
     });
 
     if (item.type === 'youtube') {
@@ -825,7 +921,6 @@ async function deleteAnyItem(id) {
         
         saveData();
         
-        // Если мы удалили текущую папку, возвращаемся в корень
         if (id === currentFolderId) {
             openFolder('root');
         } else {

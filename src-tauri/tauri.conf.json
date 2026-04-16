@@ -41,7 +41,8 @@
         "height": 800,
         "resizable": true,
         "title": "BookmarksPro",
-        "width": 1200
+        "width": 1200,
+        "fileDropEnabled": false
       }
     ]
   }
