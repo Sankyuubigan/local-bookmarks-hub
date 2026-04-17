@@ -23,7 +23,7 @@ echo.
 echo ========================================
 echo Build successful! Starting application...
 echo ========================================
-start "" "src-tauri\target\release\BookmarksPro.exe"
+start "" "src-tauri\target\release\LocalBookmarksHub.exe"
 goto :eof
 
 :build_error

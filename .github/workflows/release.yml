@@ -64,8 +64,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $version = "${{ env.VERSION }}"
-          $sig = Get-Content "src-tauri\target\release\bundle\msi\BookmarksPro_${version}_x64_en-US.msi.zip.sig"
-          $url = "https://github.com/${{ github.repository }}/releases/download/v${version}/BookmarksPro_${version}_x64_en-US.msi.zip"
+          $sig = Get-Content "src-tauri\target\release\bundle\msi\LocalBookmarksHub_${version}_x64_en-US.msi.zip.sig"
+          $url = "https://github.com/${{ github.repository }}/releases/download/v${version}/LocalBookmarksHub_${version}_x64_en-US.msi.zip"
           $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
           
           $json = @{

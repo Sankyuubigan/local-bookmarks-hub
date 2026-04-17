@@ -143,7 +143,7 @@ chrome.runtime.onMessage.addListener((msg) => {
 chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.create({
         id: "save-to-my-bookmarks",
-        title: "⭐ Отправить в Tauri",
+        title: "Отправить в LocalBookmarksHub",
         contexts:["link", "page"]
     });
 });
@@ -174,7 +174,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
                 } else {
                     const ws = new WebSocket('ws://127.0.0.1:14253');
                     ws.onopen = () => { ws.send(JSON.stringify(playlistData)); ws.close(); };
-                    ws.onerror = () => showNotification('❌ Ошибка связи', 'Tauri приложение не запущено?', false);
+                    ws.onerror = () => showNotification('❌ Ошибка связи', 'Приложение не запущено?', false);
                 }
                 lastContextData = null;
                 return;
@@ -227,7 +227,7 @@ function saveToDb(url, type, title, channel, uploadDate = null, dateSource = 'н
     } else {
         const ws = new WebSocket('ws://127.0.0.1:14253');
         ws.onopen = () => { ws.send(JSON.stringify(bookmark)); showNotification(notificationTitle, title, true); ws.close(); };
-        ws.onerror = () => showNotification('❌ Ошибка связи', 'Tauri приложение не запущено?', false);
+        ws.onerror = () => showNotification('❌ Ошибка связи', 'Приложение не запущено?', false);
     }
     lastContextData = null;
 }

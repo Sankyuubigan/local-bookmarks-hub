@@ -37,11 +37,24 @@ function setupEventListeners() {
     document.getElementById('btn-welcome-cancel').addEventListener('click', showMainUI);
     
     document.getElementById('gear-btn').addEventListener('click', () => {
-        document.getElementById('main-content').classList.add('hidden');
-        document.getElementById('welcome-screen').classList.add('hidden');
-        document.getElementById('sidebar').classList.add('hidden');
-        document.getElementById('log-content').classList.remove('hidden');
-        renderLogs();
+        const logContent = document.getElementById('log-content');
+        
+        // Если логи скрыты - открываем их
+        if (logContent.classList.contains('hidden')) {
+            document.getElementById('main-content').classList.add('hidden');
+            document.getElementById('welcome-screen').classList.add('hidden');
+            document.getElementById('sidebar').classList.add('hidden');
+            logContent.classList.remove('hidden');
+            renderLogs();
+        } else {
+            // Если открыты - закрываем и возвращаемся на нужный экран
+            logContent.classList.add('hidden');
+            if (currentFilePath) {
+                showMainUI();
+            } else {
+                showWelcomeScreen();
+            }
+        }
     });
     
     document.getElementById('btn-close-logs').addEventListener('click', () => {
