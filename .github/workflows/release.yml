@@ -64,11 +64,20 @@ jobs:
         run: |
           $version = "${{ env.VERSION }}"
           
-          # ИСПРАВЛЕНИЕ 1: Читаем файл как единую строку без лишних пробелов (-Raw и .Trim())
-          $sigPath = "src-tauri\target\release\bundle\msi\LocalBookmarksHub_${version}_x64_en-US.msi.zip.sig"
+          # ДИНАМИЧЕСКИЙ ПОИСК ФАЙЛА ПОДПИСИ
+          $sigFile = Get-ChildItem -Path "src-tauri\target\release\bundle\msi" -Filter "*.msi.zip.sig" | Select-Object -First 1
+          
+          if (-not $sigFile) {
+              Write-Error "Файл подписи (.sig) не найден! Проверьте, собирается ли updater."
+              exit 1
+          }
+          
+          $sigPath = $sigFile.FullName
           $sig = (Get-Content $sigPath -Raw).Trim()
           
-          $url = "https://github.com/${{ github.repository }}/releases/download/v${version}/LocalBookmarksHub_${version}_x64_en-US.msi.zip"
+          # Формируем URL на основе РЕАЛЬНОГО имени архива (без .sig)
+          $zipName = $sigFile.Name.Replace(".sig", "")
+          $url = "https://github.com/${{ github.repository }}/releases/download/v${version}/$zipName"
           $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
           
           $json = @{
@@ -83,8 +92,13 @@ jobs:
               }
           }
           
-          # ИСПРАВЛЕНИЕ 2: Сохраняем строго в UTF-8 без BOM
           $jsonString = $json | ConvertTo-Json -Depth 10
+          
+          # Выводим в лог GitHub Actions для дебага
+          Write-Host "--- СГЕНЕРИРОВАННЫЙ UPDATER.JSON ---"
+          Write-Host $jsonString
+          Write-Host "------------------------------------"
+          
           $utf8NoBom = New-Object System.Text.UTF8Encoding $false
           [System.IO.File]::WriteAllText("updater.json", $jsonString, $utf8NoBom)
           
