@@ -197,3 +197,26 @@ function handleAddBookmark(bookmark) {
     if (currentFolderId === 'inbox') openFolder('inbox');
     renderFolders();
 }
+
+function handleAddPlaylist(title, videos) {
+    if (!currentFilePath && isTauri) {
+        systemLog('error', 'Получен плейлист, но БД не выбрана!');
+        return;
+    }
+    
+    const newFolder = {
+        id: 'folder_' + Date.now(),
+        type: 'folder',
+        title: '📺 ' + title,
+        children: videos
+    };
+    
+    db.push(newFolder);
+    saveData();
+    
+    systemLog('success', `Плейлист "${title}" успешно загружен. Добавлено видео: ${videos.length}`);
+    showExportStatus('✅ Плейлист загружен!');
+    
+    renderFolders();
+    openFolder(newFolder.id);
+}

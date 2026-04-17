@@ -1,5 +1,19 @@
 'use strict';
 
+function showProgress(title) {
+    document.getElementById('progress-title').innerText = title || 'Загрузка плейлиста...';
+    document.getElementById('progress-text').innerText = 'Обработано: 0 видео';
+    document.getElementById('progress-overlay').classList.remove('hidden');
+}
+
+function updateProgress(count) {
+    document.getElementById('progress-text').innerText = `Обработано: ${count} видео`;
+}
+
+function hideProgress() {
+    document.getElementById('progress-overlay').classList.add('hidden');
+}
+
 function renderFolders() {
     const container = document.getElementById('folder-list');
     container.innerHTML = '';

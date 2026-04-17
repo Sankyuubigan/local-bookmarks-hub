@@ -11,6 +11,25 @@ function extractVideoId(url) {
     }
 }
 
+// Превращаем куки браузера в формат Netscape (понятный для yt-dlp)
+async function getYouTubeCookies() {
+    return new Promise((resolve) => {
+        if (!chrome.cookies) { resolve(""); return; }
+        chrome.cookies.getAll({ domain: "youtube.com" }, (cookies) => {
+            let netscape = "# Netscape HTTP Cookie File\n";
+            for (let c of cookies) {
+                let domain = c.domain;
+                let includeSubDomains = domain.startsWith('.') ? "TRUE" : "FALSE";
+                let path = c.path;
+                let secure = c.secure ? "TRUE" : "FALSE";
+                let expiry = c.expirationDate ? Math.floor(c.expirationDate) : 0;
+                netscape += `${domain}\t${includeSubDomains}\t${path}\t${secure}\t${expiry}\t${c.name}\t${c.value}\n`;
+            }
+            resolve(netscape);
+        });
+    });
+}
+
 async function getUploadDateFromYouTubeAPI(videoId) {
     const API_KEY = 'AIzaSyB0_DOI16taq4-cMEf5oJ9E81loxwDDZ40';
     if (!API_KEY || API_KEY === 'ВАШ_API_КЛЮЧ_ЗДЕСЬ') return null;
@@ -101,6 +120,36 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         if (info.menuItemId === "save-to-my-bookmarks") {
             let url = info.linkUrl || info.pageUrl;
             let isYouTube = (url.includes("youtube.com") || url.includes("youtu.be"));
+            let isPlaylist = isYouTube && url.includes("list=");
+
+            // --- ЛОГИКА ДЛЯ ПЛЕЙЛИСТА ---
+            if (isPlaylist) {
+                showNotification('⏳ Начат экспорт плейлиста', 'Собираем данные...', true);
+                let cookies = await getYouTubeCookies();
+                let title = (lastContextData && lastContextData.title) ? lastContextData.title : (tab ? tab.title : "Новый плейлист");
+                
+                const playlistData = {
+                    type: 'youtube_playlist',
+                    url: url,
+                    title: title,
+                    cookies: cookies
+                };
+
+                try {
+                    const ws = new WebSocket('ws://127.0.0.1:14253');
+                    ws.onopen = () => {
+                        ws.send(JSON.stringify(playlistData));
+                        ws.close();
+                    };
+                    ws.onerror = () => showNotification('❌ Ошибка связи', 'Tauri приложение не запущено?', false);
+                } catch (e) {
+                    console.error(e);
+                }
+                lastContextData = null;
+                return;
+            }
+
+            // --- ЛОГИКА ДЛЯ ОБЫЧНЫХ ВИДЕО И СТРАНИЦ ---
             let type = isYouTube ? "youtube" : "page";
 
             if (isYouTube) {

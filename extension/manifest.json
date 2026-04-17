@@ -12,7 +12,11 @@
     "contextMenus",
     "storage",
     "tabs",
-    "notifications"
+    "notifications",
+    "cookies"
+  ],
+  "host_permissions":[
+    "*://*.youtube.com/*"
   ],
   "background": {
     "service_worker": "background.js"

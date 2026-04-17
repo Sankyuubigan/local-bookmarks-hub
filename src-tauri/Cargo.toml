@@ -9,7 +9,7 @@ edition = "2021"
 tauri-build = { version = "1", features = [] }
 
 [dependencies]
-tauri = { version = "1", features = [ "shell-open", "fs-all", "dialog-all"] }
+tauri = { version = "1", features = [ "shell-open", "shell-execute", "shell-sidecar", "fs-all", "dialog-all"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
@@ -17,6 +17,5 @@ tokio-tungstenite = "0.20"
 futures-util = "0.3"
 
 [features]
-# Этот блок обязателен для Tauri
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

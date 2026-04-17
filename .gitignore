@@ -14,3 +14,4 @@ Thumbs.db
 
 # Если вдруг появится Node.js
 node_modules/
+/src-tauri/binaries
