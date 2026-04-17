@@ -20,7 +20,7 @@ jobs:
         run: |
           $major = (Get-Date).ToString("yy")
           $minor =[int]((Get-Date).ToString("MM"))
-          # ИСКУССТВЕННО ЗАВЫШАЕМ ВЕРСИЮ НА СЕРВЕРЕ ДЛЯ ТЕСТА (+50)
+          # Оставляем +10 для теста, чтобы перегнать локальную версию
           $patch = [int]${{ github.run_number }} + 10
           $version = "$major.$minor.$patch"
           
@@ -63,7 +63,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $version = "${{ env.VERSION }}"
-          $sig = Get-Content "src-tauri\target\release\bundle\msi\LocalBookmarksHub_${version}_x64_en-US.msi.zip.sig"
+          
+          # ИСПРАВЛЕНИЕ 1: Читаем файл как единую строку без лишних пробелов (-Raw и .Trim())
+          $sigPath = "src-tauri\target\release\bundle\msi\LocalBookmarksHub_${version}_x64_en-US.msi.zip.sig"
+          $sig = (Get-Content $sigPath -Raw).Trim()
+          
           $url = "https://github.com/${{ github.repository }}/releases/download/v${version}/LocalBookmarksHub_${version}_x64_en-US.msi.zip"
           $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
           
@@ -78,6 +82,9 @@ jobs:
                   }
               }
           }
-          $json | ConvertTo-Json -Depth 10 | Out-File updater.json -Encoding utf8
+          
+          # ИСПРАВЛЕНИЕ 2: Сохраняем строго в UTF-8 без BOM
+          $jsonString = $json | ConvertTo-Json -Depth 10
+          $utf8NoBom = New-Object System.Text.UTF8Encoding $false[System.IO.File]::WriteAllText("updater.json", $jsonString, $utf8NoBom)
           
           gh release upload "v${version}" updater.json --clobber
