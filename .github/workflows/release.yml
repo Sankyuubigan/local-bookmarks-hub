@@ -30,11 +30,12 @@ jobs:
           $utf8NoBom = New-Object System.Text.UTF8Encoding $false
           
           $confPath = "src-tauri\tauri.conf.json"
-          $conf =[System.IO.File]::ReadAllText($confPath)
-          $conf = $conf -replace '"version"\s*:\s*".*?"', "`"version`": `"$version`""[System.IO.File]::WriteAllText($confPath, $conf, $utf8NoBom)
+          $conf = [System.IO.File]::ReadAllText($confPath)
+          $conf = $conf -replace '"version"\s*:\s*".*?"', "`"version`": `"$version`""
+          [System.IO.File]::WriteAllText($confPath, $conf, $utf8NoBom)
           
           $cargoPath = "src-tauri\Cargo.toml"
-          $cargo =[System.IO.File]::ReadAllText($cargoPath)
+          $cargo = [System.IO.File]::ReadAllText($cargoPath)
           $cargo = $cargo -replace '(?m)^version\s*=\s*".*?"', "version = `"$version`""
           [System.IO.File]::WriteAllText($cargoPath, $cargo, $utf8NoBom)
 
