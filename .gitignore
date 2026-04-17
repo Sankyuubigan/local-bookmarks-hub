@@ -8,10 +8,13 @@ src-tauri/target/
 Thumbs.db
 .DS_Store
 
-# Папки редакторов кода (VS Code, IntelliJ и т.д.)
+# Папки редакторов кода
 .vscode/
 .idea/
 
-# Если вдруг появится Node.js
+# Игнорируем папку с ключами, которая случайно создалась в корне!
+~
+
+# Зависимости
 node_modules/
 /src-tauri/binaries

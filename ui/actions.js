@@ -53,6 +53,28 @@ function setupEventListeners() {
         }
     });
     
+    // Кнопка показа инструкции для расширения
+    document.getElementById('btn-show-ext-instructions').addEventListener('click', () => {
+        const extDiv = document.getElementById('ext-instructions');
+        extDiv.classList.toggle('hidden');
+    });
+
+    // Новая кнопка: Открыть папку расширения в Проводнике
+    const btnOpenExt = document.getElementById('btn-open-ext-folder');
+    if (btnOpenExt) {
+        btnOpenExt.addEventListener('click', async () => {
+            if (!isTauri) return;
+            try {
+                const appDataDirPath = await window.__TAURI__.path.appDataDir();
+                const extPath = await window.__TAURI__.path.join(appDataDirPath, 'extension');
+                await window.__TAURI__.shell.open(extPath);
+            } catch (e) {
+                alert('Не удалось открыть папку. Возможно, она еще не создана. Перезапустите приложение.');
+                systemLog('error', `Ошибка открытия папки расширения: ${e.message || e}`);
+            }
+        });
+    }
+    
     document.getElementById('btn-clear-logs').addEventListener('click', () => {
         localStorage.removeItem('app_logs');
         renderLogs();
@@ -73,7 +95,6 @@ function setupEventListeners() {
         if (folder) renderChildren(folder.children ||[]);
     });
     
-    // Кнопка "Выделить все"
     document.getElementById('btn-select-all').addEventListener('click', () => {
         if (currentVisibleIds.length === 0) return;
         const allSelected = currentVisibleIds.every(id => selectedIds.has(id));
@@ -176,7 +197,7 @@ function setupEventListeners() {
             let data = e.dataTransfer.getData('text/plain');
             if (data.startsWith('[')) {
                 let ids = JSON.parse(data);
-                if (ids.length > 0) await deleteAnyItem(ids[0]); // deleteAnyItem обработает все выделенные
+                if (ids.length > 0) await deleteAnyItem(ids[0]); 
             } else if (data) {
                 await deleteAnyItem(data);
             }
@@ -200,19 +221,14 @@ function showContextMenu(e, targetId, targetType) {
     const isSpace = (targetType === 'space');
     const isFolder = (targetType === 'folder');
 
-    // Видимость пунктов
     document.getElementById('ctx-new-folder').style.display = (isFolder || isSpace) ? 'block' : 'none';
     document.getElementById('ctx-new-bookmark').style.display = (isFolder || isSpace) ? 'block' : 'none';
-    
     document.getElementById('ctx-rename').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
     document.getElementById('ctx-delete').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
-    
     document.getElementById('ctx-cut').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
     document.getElementById('ctx-copy').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
-    
     document.getElementById('ctx-paste').style.display = ((isFolder || isSpace) && clipboard) ? 'block' : 'none';
 
-    // Разделители
     document.getElementById('ctx-sep-1').style.display = (isFolder || isSpace) ? 'block' : 'none';
     document.getElementById('ctx-sep-2').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
 }

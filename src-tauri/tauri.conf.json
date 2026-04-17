@@ -8,28 +8,41 @@
   },
   "package": {
     "productName": "BookmarksPro",
-    "version": "0.1.0"
+    "version": "26.4.3"
   },
   "tauri": {
     "allowlist": {
       "all": false,
-      "fs": { 
+      "fs": {
         "all": true,
-        "scope": ["**", "*:\\**"] 
+        "scope": [
+          "**",
+          "*:\\**"
+        ]
       },
-      "dialog": { "all": true },
-      "shell": { 
+      "dialog": {
+        "all": true
+      },
+      "shell": {
         "open": true,
         "execute": true,
         "sidecar": true
+      },
+      "path": {
+        "all": true
       }
     },
     "bundle": {
       "active": true,
       "identifier": "com.bookmarks.pro",
       "targets": "all",
-      "externalBin": ["binaries/yt-dlp"],
-      "icon":[
+      "externalBin": [
+        "binaries/yt-dlp"
+      ],
+      "resources": [
+        "../extension/**/*"
+      ],
+      "icon": [
         "icons/32x32.png",
         "icons/128x128.png",
         "icons/128x128@2x.png",
@@ -37,10 +50,18 @@
         "icons/icon.ico"
       ]
     },
+    "updater": {
+      "active": true,
+      "endpoints": [
+        "https://github.com/Sankyuubigan/local-bookmarks-hub/releases/latest/download/updater.json"
+      ],
+      "dialog": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZCMEZGRUE5MUIxQjVGQzUKUldURlh4c2JxZjRQYS9Bc1hUckFGUmoxTnRoNGY1ZytROTRRbTF4T09aUnZCcDlBTzNRTkQydWoK"
+    },
     "security": {
       "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval'; img-src 'self' data: https://* http://*; connect-src 'self' ws: wss: https://* http://*;"
     },
-    "windows":[
+    "windows": [
       {
         "fullscreen": false,
         "height": 800,

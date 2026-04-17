@@ -1,0 +1,84 @@
+name: Auto Release
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Set Dynamic Version (Year.Month.Build)
+        id: set_version
+        run: |
+          $major = (Get-Date).ToString("yy")
+          $minor =[int]((Get-Date).ToString("MM"))
+          # На серверах GitHub мы используем встроенный счетчик запусков (run_number)
+          # Это гарантирует, что каждый пуш на GitHub получит уникальную версию!
+          $patch = ${{ github.run_number }}
+          $version = "$major.$minor.$patch"
+          
+          echo "VERSION=$version" >> $env:GITHUB_ENV
+          echo "Сгенерирована новая версия: $version"
+          
+          $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+          
+          $confPath = "src-tauri\tauri.conf.json"
+          $conf = [System.IO.File]::ReadAllText($confPath)
+          $conf = $conf -replace '"version"\s*:\s*".*?"', "`"version`": `"$version`""
+          [System.IO.File]::WriteAllText($confPath, $conf, $utf8NoBom)
+          
+          $cargoPath = "src-tauri\Cargo.toml"
+          $cargo = [System.IO.File]::ReadAllText($cargoPath)
+          $cargo = $cargo -replace '(?m)^version\s*=\s*".*?"', "version = `"$version`""
+          [System.IO.File]::WriteAllText($cargoPath, $cargo, $utf8NoBom)
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download yt-dlp
+        run: ./update_ytdlp.bat
+
+      - name: Build and Release Tauri App
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+        with:
+          tagName: v${{ env.VERSION }}
+          releaseName: 'Обновление ${{ env.VERSION }}'
+          releaseBody: 'Автоматическая сборка релиза.'
+          releaseDraft: false
+          prerelease: false
+
+      - name: Generate and Upload updater.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "${{ env.VERSION }}"
+          $sig = Get-Content "src-tauri\target\release\bundle\msi\BookmarksPro_${version}_x64_en-US.msi.zip.sig"
+          $url = "https://github.com/${{ github.repository }}/releases/download/v${version}/BookmarksPro_${version}_x64_en-US.msi.zip"
+          $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          
+          $json = @{
+              version = $version
+              notes = "Доступно новое обновление!"
+              pub_date = $date
+              platforms = @{
+                  "windows-x86_64" = @{
+                      signature = $sig
+                      url = $url
+                  }
+              }
+          }
+          $json | ConvertTo-Json -Depth 10 | Out-File updater.json -Encoding utf8
+          
+          gh release upload "v${version}" updater.json --clobber

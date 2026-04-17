@@ -1,4 +1,37 @@
 let lastContextData = null;
+let tauriSocket = null;
+
+// Постоянное подключение к Tauri для получения команд (например, на обновление)
+function connectToTauri() {
+    if (tauriSocket && tauriSocket.readyState !== WebSocket.CLOSED) return;
+
+    try {
+        tauriSocket = new WebSocket('ws://127.0.0.1:14253');
+        
+        tauriSocket.onmessage = (event) => {
+            try {
+                const msg = JSON.parse(event.data);
+                // ГЕНИАЛЬНАЯ ФИЧА: Перезагрузка расширения по команде
+                if (msg.type === "UPDATE_EXTENSION") {
+                    console.log("Получена команда на обновление расширения. Перезагрузка...");
+                    chrome.runtime.reload();
+                }
+            } catch (e) {}
+        };
+
+        tauriSocket.onclose = () => {
+            // Если Tauri закрыли, пытаемся переподключиться каждые 5 секунд
+            setTimeout(connectToTauri, 5000);
+        };
+        
+        tauriSocket.onerror = () => {
+            // Ошибки игнорируем, onclose сработает следом
+        };
+    } catch (e) {}
+}
+
+// Запускаем подключение при старте service worker'а
+connectToTauri();
 
 function extractVideoId(url) {
     try {
@@ -135,15 +168,13 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
                     cookies: cookies
                 };
 
-                try {
+                // Отправляем через активный сокет (или создаем временный, если основной упал)
+                if (tauriSocket && tauriSocket.readyState === WebSocket.OPEN) {
+                    tauriSocket.send(JSON.stringify(playlistData));
+                } else {
                     const ws = new WebSocket('ws://127.0.0.1:14253');
-                    ws.onopen = () => {
-                        ws.send(JSON.stringify(playlistData));
-                        ws.close();
-                    };
+                    ws.onopen = () => { ws.send(JSON.stringify(playlistData)); ws.close(); };
                     ws.onerror = () => showNotification('❌ Ошибка связи', 'Tauri приложение не запущено?', false);
-                } catch (e) {
-                    console.error(e);
                 }
                 lastContextData = null;
                 return;
@@ -190,18 +221,13 @@ function saveToDb(url, type, title, channel, uploadDate = null, dateSource = 'н
     
     let notificationTitle = type === 'youtube' ? '✅ Видео отправлено!' : '📄 Страница отправлена';
     
-    try {
+    if (tauriSocket && tauriSocket.readyState === WebSocket.OPEN) {
+        tauriSocket.send(JSON.stringify(bookmark));
+        showNotification(notificationTitle, title, true);
+    } else {
         const ws = new WebSocket('ws://127.0.0.1:14253');
-        ws.onopen = () => {
-            ws.send(JSON.stringify(bookmark));
-            showNotification(notificationTitle, title, true);
-            ws.close();
-        };
-        ws.onerror = () => {
-            showNotification('❌ Ошибка связи', 'Tauri приложение не запущено?', false);
-        };
-    } catch (e) {
-        console.error(e);
+        ws.onopen = () => { ws.send(JSON.stringify(bookmark)); showNotification(notificationTitle, title, true); ws.close(); };
+        ws.onerror = () => showNotification('❌ Ошибка связи', 'Tauri приложение не запущено?', false);
     }
     lastContextData = null;
 }
