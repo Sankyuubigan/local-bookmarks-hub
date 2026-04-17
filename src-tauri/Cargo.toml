@@ -1,6 +1,6 @@
 [package]
 name = "bookmarks-tauri"
-version = "26.4.4"
+version = "26.4.3"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -9,7 +9,7 @@ edition = "2021"
 tauri-build = { version = "1", features = [] }
 
 [dependencies]
-tauri = { version = "1", features = [ "shell-open", "shell-execute", "shell-sidecar", "fs-all", "dialog-all", "updater", "path-all"] }
+tauri = { version = "1", features = [ "process-relaunch", "shell-open", "shell-execute", "shell-sidecar", "fs-all", "dialog-all", "updater", "path-all"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

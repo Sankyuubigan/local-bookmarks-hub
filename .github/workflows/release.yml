@@ -20,9 +20,8 @@ jobs:
         run: |
           $major = (Get-Date).ToString("yy")
           $minor =[int]((Get-Date).ToString("MM"))
-          # На серверах GitHub мы используем встроенный счетчик запусков (run_number)
-          # Это гарантирует, что каждый пуш на GitHub получит уникальную версию!
-          $patch = ${{ github.run_number }}
+          # ИСКУССТВЕННО ЗАВЫШАЕМ ВЕРСИЮ НА СЕРВЕРЕ ДЛЯ ТЕСТА (+50)
+          $patch = [int]${{ github.run_number }} + 10
           $version = "$major.$minor.$patch"
           
           echo "VERSION=$version" >> $env:GITHUB_ENV
@@ -31,7 +30,7 @@ jobs:
           $utf8NoBom = New-Object System.Text.UTF8Encoding $false
           
           $confPath = "src-tauri\tauri.conf.json"
-          $conf = [System.IO.File]::ReadAllText($confPath)
+          $conf =[System.IO.File]::ReadAllText($confPath)
           $conf = $conf -replace '"version"\s*:\s*".*?"', "`"version`": `"$version`""
           [System.IO.File]::WriteAllText($confPath, $conf, $utf8NoBom)
           

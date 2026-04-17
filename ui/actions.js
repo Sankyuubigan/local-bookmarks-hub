@@ -36,7 +36,7 @@ function setupEventListeners() {
     
     document.getElementById('btn-welcome-cancel').addEventListener('click', showMainUI);
     
-    document.getElementById('gear-btn').addEventListener('click', () => {
+    document.getElementById('gear-btn').addEventListener('click', async () => {
         const logContent = document.getElementById('log-content');
         
         // Если логи скрыты - открываем их
@@ -46,6 +46,18 @@ function setupEventListeners() {
             document.getElementById('sidebar').classList.add('hidden');
             logContent.classList.remove('hidden');
             renderLogs();
+            
+            // Загружаем версию при открытии настроек
+            if (isTauri && getVersion) {
+                try {
+                    const version = await getVersion();
+                    document.getElementById('app-version-display').innerText = version;
+                } catch (e) {
+                    document.getElementById('app-version-display').innerText = 'Ошибка';
+                }
+            } else {
+                document.getElementById('app-version-display').innerText = 'Web-версия';
+            }
         } else {
             // Если открыты - закрываем и возвращаемся на нужный экран
             logContent.classList.add('hidden');
@@ -66,27 +78,50 @@ function setupEventListeners() {
         }
     });
     
+    // Кнопка проверки обновлений
+    const btnCheckUpdates = document.getElementById('btn-check-updates');
+    if (btnCheckUpdates) {
+        btnCheckUpdates.addEventListener('click', async () => {
+            if (!isTauri || !checkUpdate) return;
+            
+            try {
+                btnCheckUpdates.innerText = '⏳ Проверка...';
+                btnCheckUpdates.disabled = true;
+                
+                const { shouldUpdate, manifest } = await checkUpdate();
+                
+                if (shouldUpdate) {
+                    systemLog('info', `Найдено обновление: v${manifest.version}. Скачивание и установка...`);
+                    btnCheckUpdates.innerText = '📥 Установка...';
+                    
+                    await installUpdate();
+                    
+                    systemLog('success', 'Обновление установлено! Перезапуск...');
+                    if (relaunchApp) {
+                        await relaunchApp();
+                    } else {
+                        alert('Обновление установлено! Пожалуйста, перезапустите приложение вручную.');
+                    }
+                } else {
+                    systemLog('info', 'У вас установлена последняя версия.');
+                    alert('У вас уже установлена самая последняя версия!');
+                    btnCheckUpdates.innerText = '🔄 Проверить обновления';
+                    btnCheckUpdates.disabled = false;
+                }
+            } catch (e) {
+                systemLog('error', `Ошибка при проверке обновлений: ${e.message || e}`);
+                alert('Ошибка при проверке обновлений. Проверьте логи.');
+                btnCheckUpdates.innerText = '🔄 Проверить обновления';
+                btnCheckUpdates.disabled = false;
+            }
+        });
+    }
+    
     // Кнопка показа инструкции для расширения
     document.getElementById('btn-show-ext-instructions').addEventListener('click', () => {
         const extDiv = document.getElementById('ext-instructions');
         extDiv.classList.toggle('hidden');
     });
-
-    // Новая кнопка: Открыть папку расширения в Проводнике
-    const btnOpenExt = document.getElementById('btn-open-ext-folder');
-    if (btnOpenExt) {
-        btnOpenExt.addEventListener('click', async () => {
-            if (!isTauri) return;
-            try {
-                const appDataDirPath = await window.__TAURI__.path.appDataDir();
-                const extPath = await window.__TAURI__.path.join(appDataDirPath, 'extension');
-                await window.__TAURI__.shell.open(extPath);
-            } catch (e) {
-                alert('Не удалось открыть папку. Возможно, она еще не создана. Перезапустите приложение.');
-                systemLog('error', `Ошибка открытия папки расширения: ${e.message || e}`);
-            }
-        });
-    }
     
     document.getElementById('btn-clear-logs').addEventListener('click', () => {
         localStorage.removeItem('app_logs');
