@@ -1,8 +1,12 @@
 {
   "manifest_version": 3,
   "name": "LocalBookmarksHub Sender",
-  "version": "2.0",
-  "description": "Отправляет закладки в десктопное приложение LocalBookmarksHub",
+  "version": "2.1",
+  "description": "Отправляет закладки в десктопное приложение LocalBookmarksHub с поддержкой очереди",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Очередь закладок"
+  },
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

@@ -1,17 +1,148 @@
 let lastContextData = null;
 let tauriSocket = null;
 
-// Постоянное подключение к Tauri для получения команд (например, на обновление)
+const STORAGE_KEY = 'bookmarkQueue';
+
+// === ФУНКЦИИ РАБОТЫ С ХРАНИЛИЩЕМ ===
+
+// Обновить бейдж на иконке
+async function updateBadge() {
+    try {
+        const result = await chrome.storage.local.get(STORAGE_KEY);
+        const queue = result[STORAGE_KEY] || [];
+        const count = queue.length;
+
+        if (count > 0) {
+            await chrome.action.setBadgeText({ text: String(count) });
+            await chrome.action.setBadgeBackgroundColor({ color: '#FF8C00' }); // Оранжевый
+        } else {
+            await chrome.action.setBadgeText({ text: '' });
+        }
+    } catch (e) {
+        console.error('Ошибка обновления бейджа:', e);
+    }
+}
+
+// Получить очередь из хранилища
+async function getQueue() {
+    try {
+        const result = await chrome.storage.local.get(STORAGE_KEY);
+        return result[STORAGE_KEY] || [];
+    } catch (e) {
+        console.error('Ошибка чтения очереди:', e);
+        return [];
+    }
+}
+
+// Сохранить очередь в хранилище
+async function saveQueue(queue) {
+    try {
+        await chrome.storage.local.set({ [STORAGE_KEY]: queue });
+        await updateBadge();
+    } catch (e) {
+        console.error('Ошибка сохранения очереди:', e);
+    }
+}
+
+// === ФУНКЦИЯ ЕДИНОЙ ОТПРАВКИ ===
+
+// Отправить закладку в Tauri или добавить в очередь
+async function sendToTauriOrQueue(bookmarkData) {
+    // Проверяем, открыт ли WebSocket
+    const isConnected = tauriSocket && tauriSocket.readyState === WebSocket.OPEN;
+
+    if (isConnected) {
+        // Если плейлист - собираем куки прямо перед отправкой
+        if (bookmarkData.type === 'youtube_playlist') {
+            bookmarkData.cookies = await getYouTubeCookies();
+        }
+
+        // Отправляем напрямую
+        tauriSocket.send(JSON.stringify(bookmarkData));
+
+        let title = bookmarkData.type === 'youtube_playlist'
+            ? 'Плейлист отправлен'
+            : (bookmarkData.type === 'youtube' ? 'Видео отправлено!' : 'Страница отправлена');
+        showNotification(title, bookmarkData.title, true);
+    } else {
+        // WebSocket закрыт - добавляем в очередь
+        const queue = await getQueue();
+
+        // Проверка на дубликат по URL
+        const isDuplicate = queue.some(item => item.url === bookmarkData.url);
+        if (isDuplicate) {
+            showNotification('Уже в очереди', 'Эта ссылка уже ожидает отправки', false);
+            return;
+        }
+
+        // Добавляем в очередь
+        queue.push(bookmarkData);
+        await saveQueue(queue);
+
+        showNotification('Добавлено в очередь', bookmarkData.title, true);
+    }
+}
+
+// === ФУНКЦИЯ АВТО-ОТПРАВКИ ОЧЕРЕДИ ===
+
+// Отослать всю очередь в Tauri
+async function flushQueue() {
+    const queue = await getQueue();
+    if (queue.length === 0) return;
+
+    console.log(`Начинаем отправку очереди: ${queue.length} элементов`);
+
+    while (queue.length > 0) {
+        // Проверяем, что сокет все еще открыт
+        if (!tauriSocket || tauriSocket.readyState !== WebSocket.OPEN) {
+            console.log('Сокет закрыт, прекращаем отправку');
+            break;
+        }
+
+        const item = queue[0]; // Берем первый элемент
+        if (!item) break;
+
+        try {
+            // Если плейлист - обновляем куки перед отправкой
+            if (item.type === 'youtube_playlist') {
+                item.cookies = await getYouTubeCookies();
+            }
+
+            tauriSocket.send(JSON.stringify(item));
+
+            // Удаляем ПЕРВЫЙ элемент из очереди после успешной отправки
+            queue.shift();
+            await saveQueue(queue);
+
+            console.log(`Отправлено: ${item.title}, осталось: ${queue.length}`);
+
+            // Пауза между отправками
+            await new Promise(resolve => setTimeout(resolve, 200));
+        } catch (e) {
+            console.error('Ошибка отправки элемента:', e);
+            // При ошибке не удаляем, пробуем следующий
+            break;
+        }
+    }
+}
+
+// === ПОДКЛЮЧЕНИЕ К TAURI ===
+
 function connectToTauri() {
     if (tauriSocket && tauriSocket.readyState !== WebSocket.CLOSED) return;
 
     try {
         tauriSocket = new WebSocket('ws://127.0.0.1:14253');
-        
+
+        tauriSocket.onopen = () => {
+            console.log('Подключено к Tauri');
+            // Автоматически отправляем очередь при подключении
+            flushQueue();
+        };
+
         tauriSocket.onmessage = (event) => {
             try {
                 const msg = JSON.parse(event.data);
-                // ГЕНИАЛЬНАЯ ФИЧА: Перезагрузка расширения по команде
                 if (msg.type === "UPDATE_EXTENSION") {
                     console.log("Получена команда на обновление расширения. Перезагрузка...");
                     chrome.runtime.reload();
@@ -20,18 +151,22 @@ function connectToTauri() {
         };
 
         tauriSocket.onclose = () => {
-            // Если Tauri закрыли, пытаемся переподключиться каждые 5 секунд
+            console.log('Соединение с Tauri закрыто');
             setTimeout(connectToTauri, 5000);
         };
-        
-        tauriSocket.onerror = () => {
-            // Ошибки игнорируем, onclose сработает следом
+
+        tauriSocket.onerror = (e) => {
+            console.error('Ошибка WebSocket:', e);
         };
-    } catch (e) {}
+    } catch (e) {
+        console.error('Не удалось создать WebSocket:', e);
+    }
 }
 
-// Запускаем подключение при старте service worker'а
+// Запускаем подключение при старте
 connectToTauri();
+
+// === ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ===
 
 function extractVideoId(url) {
     try {
@@ -44,7 +179,6 @@ function extractVideoId(url) {
     }
 }
 
-// Превращаем куки браузера в формат Netscape (понятный для yt-dlp)
 async function getYouTubeCookies() {
     return new Promise((resolve) => {
         if (!chrome.cookies) { resolve(""); return; }
@@ -110,16 +244,16 @@ function getUploadDateFromContext() {
 async function getUploadDate(videoId) {
     let date = await getUploadDateFromYouTubeAPI(videoId);
     if (date) return { date, source: 'YouTube API' };
-    
+
     date = await getUploadDateFromInvidious(videoId);
     if (date) return { date, source: 'Invidious API' };
-    
+
     date = await getUploadDateFromPiped(videoId);
     if (date) return { date, source: 'Piped API' };
-    
+
     date = getUploadDateFromContext();
     if (date) return { date, source: 'Контекст страницы' };
-    
+
     return { date: null, source: 'нет' };
 }
 
@@ -135,6 +269,8 @@ function showNotification(title, message, isSuccess = true) {
     }
 }
 
+// === ОБРАБОТЧИКИ СООБЩЕНИЙ И КОНТЕКСТНОГО МЕНЮ ===
+
 chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type === "SET_CONTEXT_DATA") lastContextData = msg.data;
     else if (msg.type === "CLEAR_CONTEXT_DATA") lastContextData = null;
@@ -146,6 +282,8 @@ chrome.runtime.onInstalled.addListener(() => {
         title: "Отправить в LocalBookmarksHub",
         contexts:["link", "page"]
     });
+    // Инициализируем бейдж при установке
+    updateBadge();
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -158,24 +296,17 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
             // --- ЛОГИКА ДЛЯ ПЛЕЙЛИСТА ---
             if (isPlaylist) {
                 showNotification('⏳ Начат экспорт плейлиста', 'Собираем данные...', true);
-                let cookies = await getYouTubeCookies();
                 let title = (lastContextData && lastContextData.title) ? lastContextData.title : (tab ? tab.title : "Новый плейлист");
-                
+
                 const playlistData = {
                     type: 'youtube_playlist',
                     url: url,
                     title: title,
-                    cookies: cookies
+                    cookies: '' // Куки соберём при отправке
                 };
 
-                // Отправляем через активный сокет (или создаем временный, если основной упал)
-                if (tauriSocket && tauriSocket.readyState === WebSocket.OPEN) {
-                    tauriSocket.send(JSON.stringify(playlistData));
-                } else {
-                    const ws = new WebSocket('ws://127.0.0.1:14253');
-                    ws.onopen = () => { ws.send(JSON.stringify(playlistData)); ws.close(); };
-                    ws.onerror = () => showNotification('❌ Ошибка связи', 'Приложение не запущено?', false);
-                }
+                // Используем единую функцию отправки
+                await sendToTauriOrQueue(playlistData);
                 lastContextData = null;
                 return;
             }
@@ -186,20 +317,23 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
             if (isYouTube) {
                 let videoId = extractVideoId(url);
                 let dateResult = videoId ? await getUploadDate(videoId) : { date: null, source: 'нет' };
-                
+
                 try {
                     const res = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`);
                     if (res.ok) {
                         const data = await res.json();
-                        saveToDb(url, type, data.title, data.author_name || "", dateResult.date, dateResult.source);
+                        const bookmark = createBookmarkData(url, type, data.title, data.author_name || "", dateResult.date, dateResult.source);
+                        await sendToTauriOrQueue(bookmark);
                     } else throw new Error();
                 } catch (err) {
                     let title = (lastContextData && lastContextData.title) ? lastContextData.title : (tab ? tab.title : "YouTube Video");
                     let channel = (lastContextData && lastContextData.channel) ? lastContextData.channel : "";
-                    saveToDb(url, type, title, channel, dateResult.date, dateResult.source);
+                    const bookmark = createBookmarkData(url, type, title, channel, dateResult.date, dateResult.source);
+                    await sendToTauriOrQueue(bookmark);
                 }
             } else {
-                saveToDb(url, type, tab ? tab.title : "Новая закладка", "", null, 'нет');
+                const bookmark = createBookmarkData(url, type, tab ? tab.title : "Новая закладка", "", null, 'нет');
+                await sendToTauriOrQueue(bookmark);
             }
         }
     } catch (err) {
@@ -207,8 +341,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     }
 });
 
-function saveToDb(url, type, title, channel, uploadDate = null, dateSource = 'нет') {
-    const bookmark = {
+function createBookmarkData(url, type, title, channel, uploadDate = null, dateSource = 'нет') {
+    return {
         id: 'bm_' + Date.now(),
         type: type,
         url: url,
@@ -218,16 +352,4 @@ function saveToDb(url, type, title, channel, uploadDate = null, dateSource = 'н
         dateSource: dateSource,
         watched: false
     };
-    
-    let notificationTitle = type === 'youtube' ? '✅ Видео отправлено!' : '📄 Страница отправлена';
-    
-    if (tauriSocket && tauriSocket.readyState === WebSocket.OPEN) {
-        tauriSocket.send(JSON.stringify(bookmark));
-        showNotification(notificationTitle, title, true);
-    } else {
-        const ws = new WebSocket('ws://127.0.0.1:14253');
-        ws.onopen = () => { ws.send(JSON.stringify(bookmark)); showNotification(notificationTitle, title, true); ws.close(); };
-        ws.onerror = () => showNotification('❌ Ошибка связи', 'Приложение не запущено?', false);
-    }
-    lastContextData = null;
 }

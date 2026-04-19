@@ -1,0 +1,179 @@
+const STORAGE_KEY = 'bookmarkQueue';
+
+// Элементы DOM
+const countBadge = document.getElementById('count-badge');
+const queueList = document.getElementById('queue-list');
+const emptyMessage = document.getElementById('empty-message');
+const clearBtn = document.getElementById('clear-btn');
+
+// Получить очередь из хранилища
+function getQueue() {
+    return new Promise((resolve) => {
+        chrome.storage.local.get(STORAGE_KEY, (result) => {
+            resolve(result[STORAGE_KEY] || []);
+        });
+    });
+}
+
+// Сохранить очередь в хранилище
+function saveQueue(queue) {
+    return new Promise((resolve) => {
+        chrome.storage.local.set({ [STORAGE_KEY]: queue }, () => {
+            updateBadge();
+            resolve();
+        });
+    });
+}
+
+// Обновить бейдж на иконке
+function updateBadge() {
+    getQueue().then((queue) => {
+        const count = queue.length;
+        if (count > 0) {
+            chrome.action.setBadgeText({ text: String(count) });
+            chrome.action.setBadgeBackgroundColor({ color: '#FF8C00' });
+        } else {
+            chrome.action.setBadgeText({ text: '' });
+        }
+    });
+}
+
+// Получить текст типа закладки
+function getTypeLabel(type) {
+    switch (type) {
+        case 'youtube': return 'Видео';
+        case 'youtube_playlist': return 'Плейлист';
+        case 'page': return 'Страница';
+        default: return 'Ссылка';
+    }
+}
+
+// Получить CSS класс типа
+function getTypeClass(type) {
+    switch (type) {
+        case 'youtube': return 'video';
+        case 'youtube_playlist': return 'playlist';
+        case 'page': return 'page';
+        default: return 'page';
+    }
+}
+
+// Создать SVG иконку крестика
+function createDeleteIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+
+    const line1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line1.setAttribute('x1', '18');
+    line1.setAttribute('y1', '6');
+    line1.setAttribute('x2', '6');
+    line1.setAttribute('y2', '18');
+
+    const line2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line2.setAttribute('x1', '6');
+    line2.setAttribute('y1', '6');
+    line2.setAttribute('x2', '18');
+    line2.setAttribute('y2', '18');
+
+    svg.appendChild(line1);
+    svg.appendChild(line2);
+
+    return svg;
+}
+
+// Отобразить очередь
+function renderQueue() {
+    getQueue().then((queue) => {
+        const count = queue.length;
+
+        // Обновляем счетчик
+        countBadge.textContent = String(count);
+
+        // Очищаем контейнер
+        queueList.innerHTML = '';
+
+        if (count === 0) {
+            // Показываем сообщение о пустой очереди
+            const emptyDiv = document.createElement('div');
+            emptyDiv.className = 'queue-empty';
+            emptyDiv.textContent = 'Очередь пуста';
+            queueList.appendChild(emptyDiv);
+
+            // Скрываем кнопку очистки
+            clearBtn.classList.add('hidden');
+            return;
+        }
+
+        // Показываем кнопку очистки
+        clearBtn.classList.remove('hidden');
+
+        // Создаем элементы очереди
+        queue.forEach((item, index) => {
+            const itemDiv = document.createElement('div');
+            itemDiv.className = 'queue-item';
+            itemDiv.dataset.index = index;
+
+            // Заголовок с типом и названием
+            const headerDiv = document.createElement('div');
+            headerDiv.className = 'item-header';
+
+            const typeSpan = document.createElement('span');
+            typeSpan.className = `item-type ${getTypeClass(item.type)}`;
+            typeSpan.textContent = getTypeLabel(item.type);
+
+            const titleDiv = document.createElement('div');
+            titleDiv.className = 'item-title';
+            titleDiv.textContent = item.title || 'Без названия';
+            titleDiv.title = item.title || 'Без названия';
+
+            headerDiv.appendChild(typeSpan);
+            headerDiv.appendChild(titleDiv);
+
+            // URL
+            const urlDiv = document.createElement('div');
+            urlDiv.className = 'item-url';
+            urlDiv.textContent = item.url || '';
+            urlDiv.title = item.url || '';
+
+            // Кнопка удаления
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'delete-btn';
+            deleteBtn.title = 'Удалить из очереди';
+            deleteBtn.appendChild(createDeleteIcon());
+
+            deleteBtn.addEventListener('click', async () => {
+                const currentQueue = await getQueue();
+                const itemIndex = currentQueue.findIndex(i => i.url === item.url);
+                if (itemIndex !== -1) {
+                    currentQueue.splice(itemIndex, 1);
+                    await saveQueue(currentQueue);
+                    renderQueue();
+                }
+            });
+
+            itemDiv.appendChild(deleteBtn);
+            itemDiv.appendChild(headerDiv);
+            itemDiv.appendChild(urlDiv);
+
+            queueList.appendChild(itemDiv);
+        });
+    });
+}
+
+// Обработчик кнопки очистки очереди
+clearBtn.addEventListener('click', async () => {
+    if (confirm('Очистить всю очередь закладок?')) {
+        await saveQueue([]);
+        renderQueue();
+    }
+});
+
+// Инициализация при загрузке
+document.addEventListener('DOMContentLoaded', () => {
+    renderQueue();
+});
