@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "bookmarks-tauri"
-version = "26.4.3"
+version = "26.4.4"
 dependencies = [
  "futures-util",
  "serde",

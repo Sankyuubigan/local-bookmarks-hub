@@ -411,6 +411,15 @@ async function createNewBookmark(parentId) {
     if (!folder) return;
     
     if (!folder.children) folder.children =[];
+    
+    // Проверка на дубликат по URL в текущей папке
+    const existingIndex = folder.children.findIndex(b => b.url === url);
+    if (existingIndex !== -1) {
+        // Удаляем старую закладку и добавляем новую наверх
+        folder.children.splice(existingIndex, 1);
+        systemLog('info', `Закладка уже существует в этой папке. Перемещена наверх: ${title}`);
+    }
+    
     folder.children.unshift({
         id: 'bm_' + Date.now(),
         type: (url.includes('youtube.com') || url.includes('youtu.be')) ? 'youtube' : 'page',

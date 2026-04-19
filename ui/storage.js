@@ -189,6 +189,15 @@ function handleAddBookmark(bookmark) {
         db.push(inbox);
     }
     if (!inbox.children) inbox.children =[];
+    
+    // Проверка на дубликат по URL и перемещение наверх
+    const existingIndex = inbox.children.findIndex(b => b.url === bookmark.url);
+    if (existingIndex !== -1) {
+        // Удаляем старую закладку
+        inbox.children.splice(existingIndex, 1);
+        systemLog('info', `Закладка уже существует. Перемещена наверх: ${bookmark.title}`);
+    }
+    
     inbox.children.unshift(bookmark);
     saveData();
     
