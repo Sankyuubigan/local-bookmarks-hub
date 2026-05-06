@@ -39,7 +39,6 @@ function setupEventListeners() {
     document.getElementById('gear-btn').addEventListener('click', async () => {
         const logContent = document.getElementById('log-content');
         
-        // Если логи скрыты - открываем их
         if (logContent.classList.contains('hidden')) {
             document.getElementById('main-content').classList.add('hidden');
             document.getElementById('welcome-screen').classList.add('hidden');
@@ -47,7 +46,6 @@ function setupEventListeners() {
             logContent.classList.remove('hidden');
             renderLogs();
             
-            // Загружаем версию при открытии настроек
             if (isTauri && getVersion) {
                 try {
                     const version = await getVersion();
@@ -59,7 +57,6 @@ function setupEventListeners() {
                 document.getElementById('app-version-display').innerText = 'Web-версия';
             }
         } else {
-            // Если открыты - закрываем и возвращаемся на нужный экран
             logContent.classList.add('hidden');
             if (currentFilePath) {
                 showMainUI();
@@ -78,30 +75,21 @@ function setupEventListeners() {
         }
     });
     
-    // Кнопка проверки обновлений
     const btnCheckUpdates = document.getElementById('btn-check-updates');
     if (btnCheckUpdates) {
         btnCheckUpdates.addEventListener('click', async () => {
             if (!isTauri || !checkUpdate) return;
-            
             try {
                 btnCheckUpdates.innerText = '⏳ Проверка...';
                 btnCheckUpdates.disabled = true;
-                
                 const { shouldUpdate, manifest } = await checkUpdate();
-                
                 if (shouldUpdate) {
                     systemLog('info', `Найдено обновление: v${manifest.version}. Скачивание и установка...`);
                     btnCheckUpdates.innerText = '📥 Установка...';
-                    
                     await installUpdate();
-                    
                     systemLog('success', 'Обновление установлено! Перезапуск...');
-                    if (relaunchApp) {
-                        await relaunchApp();
-                    } else {
-                        alert('Обновление установлено! Пожалуйста, перезапустите приложение вручную.');
-                    }
+                    if (relaunchApp) await relaunchApp();
+                    else alert('Обновление установлено! Пожалуйста, перезапустите приложение вручную.');
                 } else {
                     systemLog('info', 'У вас установлена последняя версия.');
                     alert('У вас уже установлена самая последняя версия!');
@@ -117,7 +105,6 @@ function setupEventListeners() {
         });
     }
     
-    // Кнопка показа инструкции для расширения
     document.getElementById('btn-show-ext-instructions').addEventListener('click', () => {
         const extDiv = document.getElementById('ext-instructions');
         extDiv.classList.toggle('hidden');
@@ -159,7 +146,6 @@ function setupEventListeners() {
     
     document.getElementById('bookmarks-grid').addEventListener('click', handleGridClick);
 
-    // --- КОНТЕКСТНОЕ МЕНЮ ---
     document.addEventListener('click', () => {
         document.getElementById('custom-context-menu').classList.add('hidden');
     });
@@ -222,7 +208,6 @@ function setupEventListeners() {
         openFolder(currentFolderId);
     });
 
-    // --- ЗОНА УДАЛЕНИЯ (TRASH ZONE) ---
     const trashZone = document.getElementById('trash-zone');
     trashZone.addEventListener('dragenter', e => {
         e.preventDefault();
@@ -252,6 +237,91 @@ function setupEventListeners() {
         } catch(err) {
             const id = e.dataTransfer.getData('text');
             if (id) await deleteAnyItem(id);
+        }
+    });
+
+    // --- СЛУШАТЕЛИ AI САММАРИ ---
+    document.getElementById('btn-select-model').addEventListener('click', async () => {
+        if (!isTauri) return;
+        try {
+            const selected = await open({ filters:[{ name: 'GGUF Models', extensions: ['gguf'] }] });
+            if (selected) {
+                aiSettings.modelPath = selected;
+                saveAiSettings();
+                document.getElementById('current-model-path').innerText = selected;
+            }
+        } catch (e) { systemLog('error', 'Ошибка выбора модели: ' + e); }
+    });
+
+    document.getElementById('btn-download-model').addEventListener('click', async () => {
+        if (!isTauri) return;
+        const select = document.getElementById('model-download-select');
+        const url = select.value;
+        if (!url) return alert('Выберите модель из списка!');
+        
+        const name = select.options[select.selectedIndex].text.split('(')[0].trim() + '.gguf';
+        try {
+            const savePath = await save({ filters: [{ name: 'GGUF', extensions: ['gguf'] }], defaultPath: name });
+            if (savePath) {
+                document.getElementById('download-progress-container').classList.remove('hidden');
+                document.getElementById('btn-download-model').disabled = true;
+                
+                await invoke('download_model', { url: url, destPath: savePath });
+                
+                aiSettings.modelPath = savePath;
+                saveAiSettings();
+                document.getElementById('current-model-path').innerText = savePath;
+                
+                document.getElementById('download-progress-container').classList.add('hidden');
+                document.getElementById('btn-download-model').disabled = false;
+                alert('Модель успешно скачана и установлена!');
+            }
+        } catch (e) {
+            alert('Ошибка скачивания: ' + e);
+            document.getElementById('download-progress-container').classList.add('hidden');
+            document.getElementById('btn-download-model').disabled = false;
+        }
+    });
+
+    document.getElementById('context-slider').addEventListener('input', (e) => {
+        document.getElementById('context-val').innerText = e.target.value;
+        aiSettings.contextSize = parseInt(e.target.value, 10);
+        saveAiSettings();
+    });
+
+    document.getElementById('chk-timestamps').addEventListener('change', (e) => {
+        aiSettings.includeTimestamps = e.target.checked; saveAiSettings();
+    });
+
+    document.getElementById('chk-kv-quant').addEventListener('change', (e) => {
+        aiSettings.kvQuant = e.target.checked; saveAiSettings();
+    });
+
+    document.getElementById('btn-close-summary').addEventListener('click', () => {
+        document.getElementById('summary-modal').classList.add('hidden');
+        currentSummaryItemId = null;
+    });
+
+    document.getElementById('btn-copy-summary').addEventListener('click', () => {
+        const item = findItemById(db, currentSummaryItemId);
+        if (item && item.summaryText) {
+            navigator.clipboard.writeText(item.summaryText);
+            const btn = document.getElementById('btn-copy-summary');
+            btn.innerText = '✅ Скопировано';
+            setTimeout(() => btn.innerText = '📋 Скопировать', 2000);
+        }
+    });
+
+    document.getElementById('btn-delete-summary').addEventListener('click', async () => {
+        if (confirm('Точно удалить саммари для этого видео?')) {
+            const item = findItemById(db, currentSummaryItemId);
+            if (item) {
+                delete item.summaryText;
+                await saveData();
+                document.getElementById('summary-modal').classList.add('hidden');
+                currentSummaryItemId = null;
+                openFolder(currentFolderId);
+            }
         }
     });
 }
@@ -322,37 +392,6 @@ function moveItemToFolder(itemId, targetFolderId) {
     openFolder(currentFolderId);
 }
 
-function handleGridClick(e) {
-    const target = e.target.closest('[data-id]');
-    if (!target) return;
-
-    const id = target.dataset.id;
-    const url = target.dataset.url;
-
-    if (target.classList.contains('action-select')) {
-        if (target.checked) selectedIds.add(id);
-        else selectedIds.delete(id);
-        
-        const card = target.closest('.video-card, .compact-card, .folder-card');
-        if (card) card.classList.toggle('selected', target.checked);
-        
-        updateSelectAllButton();
-        return;
-    }
-
-    if (target.classList.contains('action-open')) {
-        const item = findItemById(db, id);
-        if (item && item.type === 'folder') {
-            openFolder(id);
-        } else {
-            handleOpenLink(id, url);
-        }
-    }
-    else if (target.classList.contains('action-toggle')) toggleWatched(id);
-    else if (target.classList.contains('action-edit')) renameItem(id);
-    else if (target.classList.contains('action-delete')) deleteAnyItem(id);
-}
-
 function handleOpenLink(itemId, url) {
     if (shellOpen) shellOpen(url);
     else window.open(url, '_blank');
@@ -412,10 +451,8 @@ async function createNewBookmark(parentId) {
     
     if (!folder.children) folder.children =[];
     
-    // Проверка на дубликат по URL в текущей папке
     const existingIndex = folder.children.findIndex(b => b.url === url);
     if (existingIndex !== -1) {
-        // Удаляем старую закладку и добавляем новую наверх
         folder.children.splice(existingIndex, 1);
         systemLog('info', `Закладка уже существует в этой папке. Перемещена наверх: ${title}`);
     }
@@ -453,19 +490,180 @@ async function deleteAnyItem(id) {
                 parent.children = parent.children.filter(i => i.id !== targetId);
             } else {
                 const rootIndex = db.findIndex(f => f.id === targetId);
-                if (rootIndex !== -1) {
-                    db.splice(rootIndex, 1);
-                }
+                if (rootIndex !== -1) db.splice(rootIndex, 1);
             }
         });
         
         saveData();
         selectedIds.clear();
         
-        if (idsToDelete.includes(currentFolderId)) {
-            openFolder('root');
-        } else {
-            openFolder(currentFolderId);
+        if (idsToDelete.includes(currentFolderId)) openFolder('root');
+        else openFolder(currentFolderId);
+    }
+}
+
+// --- ФУНКЦИИ AI ---
+function loadAiSettings() {
+    if (aiSettings.modelPath) {
+        document.getElementById('current-model-path').innerText = aiSettings.modelPath;
+    }
+    document.getElementById('context-slider').value = aiSettings.contextSize;
+    document.getElementById('context-val').innerText = aiSettings.contextSize;
+    document.getElementById('chk-timestamps').checked = aiSettings.includeTimestamps;
+    document.getElementById('chk-kv-quant').checked = aiSettings.kvQuant;
+}
+
+function saveAiSettings() {
+    localStorage.setItem('ai_settings', JSON.stringify(aiSettings));
+}
+
+async function loadModelsList() {
+    try {
+        const res = await fetch('models.json');
+        const models = await res.json();
+        const select = document.getElementById('model-download-select');
+        select.innerHTML = '<option value="">-- Выберите модель для скачивания --</option>';
+        models.forEach(m => {
+            const opt = document.createElement('option');
+            opt.value = m.url;
+            opt.text = m.name;
+            select.appendChild(opt);
+        });
+    } catch (e) {
+        document.getElementById('model-download-select').innerHTML = '<option value="">Ошибка загрузки списка</option>';
+    }
+}
+
+function renderMarkdown(text) {
+    if (!text) return "";
+    let html = text.replace(/<think>[\s\S]*?<\/think>/gi, '');
+    html = html.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    html = html.replace(/^### (.*$)/gim, '<h3>$1</h3>');
+    html = html.replace(/^## (.*$)/gim, '<h2>$1</h2>');
+    html = html.replace(/^# (.*$)/gim, '<h1>$1</h1>');
+    html = html.replace(/\*\*(.*?)\*\*/gim, '<strong>$1</strong>');
+    html = html.replace(/\*(.*?)\*/gim, '<em>$1</em>');
+    html = html.replace(/^\s*[-*]\s+(.*$)/gim, '<li>$1</li>');
+    html = html.replace(/(<li>.*?<\/li>(\s*<li>.*?<\/li>)*)/gims, '<ul>$1</ul>');
+    html = html.split('\n').map(line => {
+        if (line.trim() === '' || line.startsWith('<h') || line.startsWith('<ul') || line.startsWith('<li') || line.startsWith('</ul')) {
+            return line;
+        }
+        return `${line}<br>`;
+    }).join('\n');
+    return html;
+}
+
+function cleanupInlineProgress(itemId) {
+    window.currentGeneratingId = null;
+    const container = document.getElementById(`summary-container-${itemId}`);
+    if (container) container.innerHTML = '';
+    const btnSummary = document.querySelector(`.action-summary[data-id="${itemId}"]`);
+    if (btnSummary) btnSummary.classList.remove('hidden');
+}
+
+async function handleSummaryAction(itemId) {
+    const item = findItemById(db, itemId);
+    if (!item) return;
+
+    if (item.summaryText) {
+        currentSummaryItemId = item.id;
+        document.getElementById('summary-content').innerHTML = renderMarkdown(item.summaryText);
+        document.getElementById('summary-modal').classList.remove('hidden');
+    } else {
+        if (!aiSettings.modelPath) {
+            alert('Сначала выберите или скачайте модель в Настройках!');
+            document.getElementById('gear-btn').click();
+            return;
+        }
+
+        if (window.currentGeneratingId) {
+            alert('Уже идет генерация для другого видео! Дождитесь окончания или отмените её.');
+            return;
+        }
+
+        window.currentGeneratingId = item.id;
+        
+        const container = document.getElementById(`summary-container-${item.id}`);
+        const btnSummary = document.querySelector(`.action-summary[data-id="${item.id}"]`);
+        if (btnSummary) btnSummary.classList.add('hidden');
+
+        if (container) {
+            container.innerHTML = `
+                <div class="summary-progress-container" style="margin-top: 10px; background: #1a1a1a; padding: 10px; border-radius: 6px; border: 1px solid #333;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <span id="summary-status-${item.id}" style="font-size: 12px; color: #3ea6ff; font-weight: bold;">Подготовка...</span>
+                        <button class="action-stop-summary" data-id="${item.id}" style="background: #cc0000; color: #fff; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11px;">⏹ Отмена</button>
+                    </div>
+                    <div style="width: 100%; height: 6px; background: #000; border-radius: 3px; overflow: hidden;">
+                        <div id="summary-bar-${item.id}" style="width: 0%; height: 100%; background: #3ea6ff; transition: width 0.2s;"></div>
+                    </div>
+                </div>
+            `;
+        }
+        
+        try {
+            const resultText = await invoke('start_processing', {
+                modelPath: aiSettings.modelPath,
+                url: item.url,
+                includeTimestamps: aiSettings.includeTimestamps,
+                contextSize: aiSettings.contextSize,
+                kvQuantization: aiSettings.kvQuant
+            });
+            
+            item.summaryText = resultText;
+            await saveData();
+            
+            cleanupInlineProgress(item.id);
+            openFolder(currentFolderId); 
+            
+            handleSummaryAction(item.id);
+            
+        } catch (e) {
+            cleanupInlineProgress(item.id);
+            if (String(e).includes('Отменено') || String(e).includes('Прервано')) {
+                systemLog('warn', 'Генерация саммари отменена пользователем.');
+            } else {
+                alert('Ошибка генерации: ' + e);
+                systemLog('error', 'Ошибка саммари: ' + e);
+            }
         }
     }
+}
+
+function handleGridClick(e) {
+    const target = e.target.closest('[data-id]');
+    if (!target) return;
+
+    const id = target.dataset.id;
+    const url = target.dataset.url;
+
+    if (target.classList.contains('action-select')) {
+        if (target.checked) selectedIds.add(id);
+        else selectedIds.delete(id);
+        const card = target.closest('.video-card, .compact-card, .folder-card');
+        if (card) card.classList.toggle('selected', target.checked);
+        updateSelectAllButton();
+        return;
+    }
+
+    if (target.classList.contains('action-stop-summary')) {
+        if (isTauri) invoke('stop_processing');
+        cleanupInlineProgress(id);
+        return;
+    }
+
+    if (target.classList.contains('action-summary')) {
+        handleSummaryAction(id);
+        return;
+    }
+
+    if (target.classList.contains('action-open')) {
+        const item = findItemById(db, id);
+        if (item && item.type === 'folder') openFolder(id);
+        else handleOpenLink(id, url);
+    }
+    else if (target.classList.contains('action-toggle')) toggleWatched(id);
+    else if (target.classList.contains('action-edit')) renameItem(id);
+    else if (target.classList.contains('action-delete')) deleteAnyItem(id);
 }

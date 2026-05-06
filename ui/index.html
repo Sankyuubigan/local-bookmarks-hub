@@ -7,20 +7,35 @@
 </head>
 <body>
 
-<!-- Оверлей прогресса загрузки -->
+<!-- Оверлей прогресса загрузки плейлиста -->
 <div id="progress-overlay" class="hidden">
     <div class="spinner"></div>
     <h3 id="progress-title" style="margin-top: 20px; color: #fff;">Загрузка плейлиста...</h3>
     <p id="progress-text" style="color: #aaa;">Обработано: 0 видео</p>
 </div>
 
+<!-- Модальное окно для чтения саммари -->
+<div id="summary-modal" class="modal hidden">
+    <div class="modal-content" style="width: 800px; max-width: 95vw; height: 85vh; max-height: 800px; display: flex; flex-direction: column; padding: 0; background: #151515;">
+        <div style="padding: 15px 25px; border-bottom: 1px solid #383838; display: flex; justify-content: space-between; align-items: center; background: #1a1a1a; border-radius: 8px 8px 0 0;">
+            <h2 style="margin: 0; color: #3ea6ff; font-size: 20px;">🧠 Саммари видео</h2>
+            <button class="icon-btn" id="btn-close-summary" style="font-size: 20px; color: #fff; margin: 0;">✖</button>
+        </div>
+        <div class="markdown-body" id="summary-content" style="flex: 1; padding: 25px; overflow-y: auto; color: #e0e0e0; line-height: 1.6; font-size: 15px;">
+            <!-- Сюда будет рендериться Markdown -->
+        </div>
+        <div style="padding: 15px 25px; border-top: 1px solid #383838; display: flex; justify-content: flex-end; gap: 10px; background: #1a1a1a; border-radius: 0 0 8px 8px;">
+            <button class="btn btn-danger" id="btn-delete-summary" style="margin: 0; width: auto;">🗑️ Удалить</button>
+            <button class="btn" id="btn-copy-summary" style="margin: 0; width: auto;">📋 Скопировать</button>
+        </div>
+    </div>
+</div>
+
 <!-- Кнопка логов (шестеренка) -->
 <div id="gear-btn" title="Настройки и логи">⚙️</div>
 
-<!-- Статус сохранения -->
 <div id="export-status" class="export-status hidden">✓ Файл сохранен</div>
 
-<!-- Стартовый экран -->
 <div id="welcome-screen" class="main-area">
     <h1 style="color: #3ea6ff; margin-bottom: 10px;">LocalBookmarksHub</h1>
     <p style="color: #aaa; margin-bottom: 30px;">Выберите существующую базу данных или создайте новую для начала работы.</p>
@@ -29,32 +44,26 @@
     <button class="btn hidden" id="btn-welcome-cancel" style="width: 300px; padding: 15px; font-size: 16px; background: #444; color: white;">Отмена</button>
 </div>
 
-<!-- Сайдбар -->
 <div id="sidebar" class="hidden">
     <h2 style="margin-top: 0;">Мои Закладки</h2>
-    
     <div id="controls">
         <button class="btn" id="btn-import-json">📥 Импорт (JSON)</button>
         <button class="btn" id="btn-change-db" style="background: #444;">🔄 Сменить БД</button>
-        
         <div id="export-section">
             <div id="export-path" class="export-path">Путь: <span id="folder-path"></span></div>
         </div>
-        
         <button class="btn" id="btn-new-folder" style="background: #444; margin-top: 10px;">+ Новая папка</button>
     </div>
-
     <hr style="border-color: #383838; margin: 15px 0;">
     <div id="folder-list"></div>
 </div>
 
-<!-- Основной контент -->
 <div id="main-content" class="main-area hidden">
     <div class="header">
         <div style="display: flex; align-items: center; gap: 15px; flex: 1;">
             <h2 id="current-folder-name" style="margin: 0; min-width: 150px;">Загрузка...</h2>
             <div class="search-bar" style="flex: 1; display: flex; align-items: center; gap: 10px;">
-                <input type="text" id="search-input" placeholder="Поиск по названию или автору канала..." style="flex: 1; padding: 8px; border-radius: 4px; border: 1px solid #444; background: #222; color: #fff;">
+                <input type="text" id="search-input" placeholder="Поиск по названию или автору..." style="flex: 1; padding: 8px; border-radius: 4px; border: 1px solid #444; background: #222; color: #fff;">
                 <span id="search-stats" style="font-size: 13px; color: #aaa; white-space: nowrap;">Всего: 0 | Видео: 0</span>
                 <span id="selection-stats" class="hidden" style="font-size: 13px; color: #3ea6ff; font-weight: bold; white-space: nowrap; margin-left: 5px;">Выделено: 0</span>
                 <button id="btn-select-all" class="btn hidden" style="margin: 0; width: auto; background: #444; color: #fff;">☑ Выделить все</button>
@@ -64,44 +73,70 @@
     <div class="list-container" id="bookmarks-grid"></div>
 </div>
 
-<!-- Окно логов и настроек -->
 <div id="log-content" class="main-area hidden">
     <div class="header">
         <h2 style="margin: 0;">⚙️ Настройки и логи</h2>
-        <div>
-            <button class="btn" id="btn-close-logs" style="width: auto; margin-left: 10px;">Закрыть</button>
-        </div>
+        <div><button class="btn" id="btn-close-logs" style="width: auto; margin-left: 10px;">Закрыть</button></div>
     </div>
     
-    <!-- Секция информации о приложении -->
     <div style="padding: 20px 40px; background: #1a1a1a; border-bottom: 1px solid #383838; display: flex; justify-content: space-between; align-items: center;">
-        <div>
-            <span style="color: #aaa; font-size: 15px;">Текущая версия: <strong id="app-version-display" style="color: #3ea6ff; font-size: 16px;">Загрузка...</strong></span>
-        </div>
+        <div><span style="color: #aaa; font-size: 15px;">Текущая версия: <strong id="app-version-display" style="color: #3ea6ff; font-size: 16px;">Загрузка...</strong></span></div>
         <button class="btn" id="btn-check-updates" style="width: auto; margin: 0; background: #444;">🔄 Проверить обновления</button>
     </div>
-    
-    <!-- Секция установки расширения -->
+
+    <!-- Настройки AI Саммари -->
     <div style="padding: 20px 40px; background: #151515; border-bottom: 1px solid #383838;">
-        <button class="btn" id="btn-show-ext-instructions" style="width: auto; margin-bottom: 0; background: #2ea043; color: white;">🧩 Инструкция: Как установить расширение</button>
+        <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 15px;">🧠 Настройки AI Саммари</h3>
         
+        <div style="display: flex; gap: 10px; margin-bottom: 15px; align-items: center;">
+            <button class="btn" id="btn-select-model" style="width: auto; margin: 0; background: #444;">📂 Выбрать .gguf модель с ПК</button>
+            <span id="current-model-path" style="color: #aaa; font-size: 13px; word-break: break-all;">Модель не выбрана</span>
+        </div>
+        
+        <div style="display: flex; gap: 10px; margin-bottom: 15px; align-items: center;">
+            <select id="model-download-select" style="padding: 8px; border-radius: 4px; background: #222; color: #fff; border: 1px solid #444; flex: 1;">
+                <option value="">Загрузка списка моделей...</option>
+            </select>
+            <button class="btn" id="btn-download-model" style="width: auto; margin: 0; background: #2ea043;">⬇️ Скачать из сети</button>
+        </div>
+
+        <div id="download-progress-container" class="hidden" style="margin-bottom: 15px;">
+            <div style="width: 100%; background: #333; height: 10px; border-radius: 5px; overflow: hidden;">
+                <div id="download-progress-bar" style="width: 0%; height: 100%; background: #2ea043; transition: width 0.2s;"></div>
+            </div>
+            <div id="download-status" style="font-size: 12px; color: #aaa; margin-top: 5px;">Скачивание... 0%</div>
+        </div>
+
+        <div style="display: flex; gap: 20px; align-items: center; margin-bottom: 15px;">
+            <label style="color: #ccc; font-size: 14px; min-width: 150px;">Контекст: <strong id="context-val">24576</strong></label>
+            <input type="range" id="context-slider" min="4096" max="131072" step="1024" value="24576" style="flex: 1;">
+        </div>
+        
+        <div style="display: flex; gap: 20px;">
+            <label style="color: #ccc; font-size: 14px; display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                <input type="checkbox" id="chk-timestamps"> Таймкоды в тексте
+            </label>
+            <label style="color: #ccc; font-size: 14px; display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                <input type="checkbox" id="chk-kv-quant"> Квантизация KV (экономит VRAM, но замедляет)
+            </label>
+        </div>
+    </div>
+    
+    <div style="padding: 20px 40px; background: #1a1a1a; border-bottom: 1px solid #383838;">
+        <button class="btn" id="btn-show-ext-instructions" style="width: auto; margin-bottom: 0; background: #2ea043; color: white;">🧩 Инструкция: Как установить расширение</button>
         <div id="ext-instructions" class="hidden" style="margin-top: 20px; padding: 20px; background: #222; border-radius: 8px; border: 1px solid #444;">
             <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 15px;">Установка браузерного расширения</h3>
-            <p style="color: #ccc; font-size: 14px; margin-bottom: 15px;">Расширение позволяет сохранять видео и страницы прямо из браузера, а также экспортировать целые плейлисты YouTube.</p>
+            <p style="color: #ccc; font-size: 14px; margin-bottom: 15px;">Расширение позволяет сохранять видео и страницы прямо из браузера.</p>
             <ol style="line-height: 1.8; margin-bottom: 0; padding-left: 20px; color: #f1f1f1;">
                 <li>Откройте ваш браузер (Chrome, Edge, Яндекс, Brave).</li>
-                <li>Перейдите на страницу управления расширениями (введите в адресную строку <b>chrome://extensions/</b>).</li>
-                <li>В правом верхнем углу включите <b>"Режим разработчика"</b>.</li>
-                <li>Нажмите кнопку <b>"Загрузить распакованное расширение"</b>.</li>
-                <li>В открывшемся системном окне вставьте этот путь в адресную строку сверху и нажмите Enter:<br>
-                    <code style="background: #000; padding: 6px 10px; border-radius: 4px; color: #0f0; user-select: all; display: inline-block; margin-top: 8px; font-size: 14px; border: 1px solid #333;">%APPDATA%\com.localbookmarks.hub\extension</code>
-                </li>
-                <li>Нажмите "Выбор папки". Готово!</li>
+                <li>Перейдите на страницу расширений (<b>chrome://extensions/</b>).</li>
+                <li>Включите <b>"Режим разработчика"</b>.</li>
+                <li>Нажмите <b>"Загрузить распакованное расширение"</b>.</li>
+                <li>Вставьте путь: <code style="background: #000; padding: 6px; border-radius: 4px; color: #0f0; border: 1px solid #333;">%APPDATA%\com.localbookmarks.hub\extension</code></li>
             </ol>
         </div>
     </div>
 
-    <!-- Секция логов -->
     <div style="padding: 20px 40px 0 40px; display: flex; justify-content: space-between; align-items: center;">
         <h3 style="margin: 0;">🛠️ Системные логи</h3>
         <div>
@@ -112,7 +147,6 @@
     <div id="log-terminal"></div>
 </div>
 
-<!-- Кастомное окно ввода -->
 <div id="prompt-modal" class="modal hidden">
     <div class="modal-content">
         <h3 id="prompt-title">Введите значение</h3>
@@ -124,7 +158,6 @@
     </div>
 </div>
 
-<!-- Контекстное меню -->
 <div id="custom-context-menu" class="hidden">
     <div class="context-item" id="ctx-new-folder">📁 Новая папка</div>
     <div class="context-item" id="ctx-new-bookmark">🔗 Новая закладка</div>
@@ -137,13 +170,11 @@
     <div class="context-item" id="ctx-paste">📋 Вставить</div>
 </div>
 
-<!-- Зона удаления (появляется при перетаскивании) -->
 <div id="trash-zone">
     <div class="trash-icon">🗑️</div>
     <div class="trash-text">Удалить элемент</div>
 </div>
 
-<!-- Разделенные скрипты приложения -->
 <script src="state.js"></script>
 <script src="utils.js"></script>
 <script src="storage.js"></script>

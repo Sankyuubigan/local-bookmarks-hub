@@ -3,22 +3,30 @@
     windows_subsystem = "windows"
 )]
 
+mod domain;
+mod llm;
+mod processor;
+mod downloader;
+
 use futures_util::StreamExt;
 use tauri::Manager;
 use tokio::net::TcpListener;
 use tauri::api::process::{Command, CommandEvent};
 use std::path::Path;
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
-// Функция для рекурсивного копирования папки
+pub struct AppState {
+    pub cancel_flag: Arc<AtomicBool>,
+}
+
 fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result<()> {
     fs::create_dir_all(&dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let ty = entry.file_type()?;
         if ty.is_dir() {
-            // Игнорируем ошибки для отдельных папок/файлов, чтобы избежать крашей,
-            // если Chrome заблокировал файлы расширения во время работы
             let _ = copy_dir_all(entry.path(), dst.as_ref().join(entry.file_name()));
         } else {
             let _ = fs::copy(entry.path(), dst.as_ref().join(entry.file_name()));
@@ -27,43 +35,91 @@ fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result
     Ok(())
 }
 
+#[tauri::command]
+async fn start_processing(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    model_path: String,
+    url: String,
+    include_timestamps: bool,
+    context_size: u32,
+    kv_quantization: bool,
+) -> Result<String, String> {
+    processor::emit_log(&app, &format!("Используемая модель: {}", model_path));
+    
+    state.cancel_flag.store(false, Ordering::SeqCst);
+    let cancel_flag = state.cancel_flag.clone();
+    
+    let sponsor_segments = match processor::fetch_sponsorblock(&url).await {
+        Ok(segs) => {
+            processor::emit_log(&app, &format!("✅ SponsorBlock: Найдено {} рекламных интеграций", segs.len()));
+            segs
+        },
+        Err(e) => {
+            processor::emit_log(&app, &format!("⚠️ SponsorBlock: Запрос не удался ({})", e));
+            Vec::new()
+        }
+    };
+
+    let (sub_path, info_path) = processor::fetch_media_data(&app, &url, cancel_flag.clone()).await?;
+
+    let result = tokio::task::spawn_blocking(move || {
+        processor::run_smart_summary(
+            app, 
+            model_path, 
+            sub_path, 
+            info_path, 
+            include_timestamps, 
+            0.2, // temperature
+            context_size,
+            kv_quantization,
+            sponsor_segments,
+            cancel_flag
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    Ok(result)
+}
+
+#[tauri::command]
+async fn stop_processing(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.cancel_flag.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
+        .manage(AppState {
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+        })
+        .invoke_handler(tauri::generate_handler![
+            start_processing,
+            stop_processing,
+            downloader::download_model
+        ])
         .setup(|app| {
             let app_handle = app.handle();
             
-            // --- ЛОГИКА РАСПАКОВКИ РАСШИРЕНИЯ В AppData ---
             if let Some(app_data_dir) = app_handle.path_resolver().app_data_dir() {
                 let dest_ext = app_data_dir.join("extension");
                 
                 if let Some(res_dir) = app_handle.path_resolver().resource_dir() {
-                    // В сбилженном MSI приложении пути с "../" превращаются в "_up_/"
                     let mut src_ext = res_dir.join("_up_").join("extension");
-                    
-                    // Если не нашли (например, в dev-режиме), пробуем resolve_resource
                     if !src_ext.exists() {
-                        // ИСПРАВЛЕНИЕ: Используем Some вместо Ok, так как resolve_resource возвращает Option
                         if let Some(resolved) = app_handle.path_resolver().resolve_resource("../extension") {
                             src_ext = resolved;
                         }
                     }
-                    // И еще один запасной вариант для других ОС/конфигураций
-                    if !src_ext.exists() {
-                        src_ext = res_dir.join("extension");
-                    }
-
-                    // Если папка найдена, копируем её в AppData
-                    if src_ext.exists() {
-                        let _ = copy_dir_all(&src_ext, &dest_ext);
-                    }
+                    if !src_ext.exists() { src_ext = res_dir.join("extension"); }
+                    if src_ext.exists() { let _ = copy_dir_all(&src_ext, &dest_ext); }
                 }
             }
             
-            // --- ЗАПУСК WEBSOCKET СЕРВЕРА ---
             tauri::async_runtime::spawn(async move {
                 let addr = "127.0.0.1:14253";
                 if let Ok(listener) = TcpListener::bind(&addr).await {
-                    println!("WebSocket Server listening on {}", addr);
                     while let Ok((stream, _)) = listener.accept().await {
                         let app_handle_clone = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
@@ -72,7 +128,6 @@ fn main() {
                                     if let Ok(msg) = msg {
                                         if msg.is_text() {
                                             let text = msg.to_text().unwrap();
-                                            
                                             if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) {
                                                 if parsed["type"] == "youtube_playlist" {
                                                     let app_handle_playlist = app_handle_clone.clone();
@@ -83,7 +138,6 @@ fn main() {
                                                     continue;
                                                 }
                                             }
-                                            
                                             app_handle_clone.emit_all("new-bookmark", text).unwrap();
                                         }
                                     }
@@ -113,7 +167,7 @@ async fn handle_playlist_export(app_handle: tauri::AppHandle, json_text: String)
     app_handle.emit_all("playlist-start", &title).unwrap();
 
     let (mut rx, _child) = Command::new_sidecar("yt-dlp")
-        .expect("Не удалось найти yt-dlp. Запустите update_ytdlp.bat!")
+        .expect("Не удалось найти yt-dlp")
         .args(["--dump-json", "--flat-playlist", "--cookies", cookie_path.to_str().unwrap(), url])
         .spawn()
         .expect("Не удалось запустить yt-dlp");
@@ -156,11 +210,7 @@ async fn handle_playlist_export(app_handle: tauri::AppHandle, json_text: String)
         }
     }
 
-    let payload = serde_json::json!({
-        "title": title,
-        "videos": videos
-    });
-    
+    let payload = serde_json::json!({ "title": title, "videos": videos });
     let _ = std::fs::remove_file(cookie_path);
     app_handle.emit_all("new-playlist", payload.to_string()).unwrap();
 }

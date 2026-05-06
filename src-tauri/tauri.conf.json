@@ -8,7 +8,7 @@
   },
   "package": {
     "productName": "LocalBookmarksHub",
-    "version": "26.4.4"
+    "version": "26.5.4"
   },
   "tauri": {
     "allowlist": {
@@ -40,7 +40,8 @@
       "identifier": "com.localbookmarks.hub",
       "targets": "all",
       "externalBin":[
-        "binaries/yt-dlp"
+        "binaries/yt-dlp",
+        "binaries/node"
       ],
       "resources": [
         "../extension/**/*"

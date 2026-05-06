@@ -28,7 +28,7 @@ function renderFolders() {
             div.addEventListener('dragstart', e => {
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', node.id);
-                e.dataTransfer.setData('text', node.id); // Для совместимости
+                e.dataTransfer.setData('text', node.id);
                 document.body.classList.add('is-dragging');
             });
             div.addEventListener('dragend', () => {
@@ -92,7 +92,7 @@ function renderFolders() {
 
 function openFolder(folderId) {
     currentFolderId = folderId;
-    selectedIds.clear(); // Сброс выделения при смене папки
+    selectedIds.clear();
     renderFolders();
     
     const folder = findItemById(db, folderId);
@@ -238,6 +238,27 @@ function createBookmarkCard(item) {
             ? `<div class="video-date">📅 ${item.uploadDate}</div>`
             : `<div class="video-date no-date">📅 нет даты</div>`;
             
+        let summaryBtnClass = item.summaryText ? 'btn-summary has-summary' : 'btn-summary';
+        let summaryIcon = item.summaryText ? '🧠' : '✨';
+        let summaryTitle = item.summaryText ? 'Читать саммари' : 'Сгенерировать саммари';
+        
+        // Если для этого видео сейчас идет генерация, сразу рисуем прогресс-бар
+        let summaryContainerHtml = '';
+        if (window.currentGeneratingId === item.id) {
+            summaryBtnClass += ' hidden';
+            summaryContainerHtml = `
+                <div class="summary-progress-container" style="margin-top: 10px; background: #1a1a1a; padding: 10px; border-radius: 6px; border: 1px solid #333;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <span id="summary-status-${item.id}" style="font-size: 12px; color: #3ea6ff; font-weight: bold;">Анализ в фоне...</span>
+                        <button class="action-stop-summary" data-id="${item.id}" style="background: #cc0000; color: #fff; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11px;">⏹ Отмена</button>
+                    </div>
+                    <div style="width: 100%; height: 6px; background: #000; border-radius: 3px; overflow: hidden;">
+                        <div id="summary-bar-${item.id}" style="width: 50%; height: 100%; background: #3ea6ff; transition: width 0.2s;"></div>
+                    </div>
+                </div>
+            `;
+        }
+            
         card.innerHTML = `
             <input type="checkbox" class="item-checkbox action-select" data-id="${item.id}" ${isSelected ? 'checked' : ''}>
             <div class="video-thumb action-open" data-id="${item.id}" data-url="${item.url}">
@@ -249,10 +270,12 @@ function createBookmarkCard(item) {
                 <div class="video-channel">${channelName}</div>
                 ${dateDisplay}
                 <div class="card-actions">
-                    <button class="icon-btn action-toggle" data-id="${item.id}">✔️</button>
-                    <button class="icon-btn action-edit" data-id="${item.id}">✏️</button>
-                    <button class="icon-btn action-delete" data-id="${item.id}">🗑️</button>
+                    <button class="icon-btn ${summaryBtnClass} action-summary" data-id="${item.id}" title="${summaryTitle}">${summaryIcon}</button>
+                    <button class="icon-btn action-toggle" data-id="${item.id}" title="Отметить просмотренным">✔️</button>
+                    <button class="icon-btn action-edit" data-id="${item.id}" title="Переименовать">✏️</button>
+                    <button class="icon-btn action-delete" data-id="${item.id}" title="Удалить">🗑️</button>
                 </div>
+                <div id="summary-container-${item.id}">${summaryContainerHtml}</div>
             </div>`;
     } else {
         card.className = 'compact-card ' + (isSelected ? 'selected' : '');

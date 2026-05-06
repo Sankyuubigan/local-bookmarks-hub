@@ -1,0 +1,10 @@
+[
+    {
+        "name": "Gemma-4-8B (Быстрая, Умная)",
+        "url": "https://huggingface.co/mradermacher/gemma-4-E4B-it-heretic-i1-GGUF/resolve/main/gemma-4-E4B-it-heretic.i1-Q4_K_M.gguf?download=true"
+    },
+    {
+        "name": "IBM-granite-4.1-8b",
+        "url": "https://huggingface.co/mradermacher/IBM-granite-4.1-8b-heretic-i1-GGUF/resolve/main/IBM-granite-4.1-8b-heretic.i1-Q4_K_M.gguf?download=true"
+    }
+]
