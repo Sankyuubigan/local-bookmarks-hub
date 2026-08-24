@@ -7,6 +7,7 @@ mod domain;
 mod llm;
 mod processor;
 mod downloader;
+mod llamacpp_installer;
 
 use futures_util::StreamExt;
 use tauri::Manager;
@@ -89,6 +90,16 @@ async fn stop_processing(state: tauri::State<'_, AppState>) -> Result<(), String
     Ok(())
 }
 
+#[tauri::command]
+async fn install_engine(variant: Option<String>) -> Result<String, String> {
+    llamacpp_installer::install(variant)
+}
+
+#[tauri::command]
+async fn get_engine_status() -> Result<serde_json::Value, String> {
+    Ok(llamacpp_installer::engine_status())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(AppState {
@@ -97,7 +108,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start_processing,
             stop_processing,
-            downloader::download_model
+            downloader::download_model,
+            install_engine,
+            get_engine_status
         ])
         .setup(|app| {
             let app_handle = app.handle();

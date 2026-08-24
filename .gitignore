@@ -1,4 +1,4 @@
-/tests
+/test
 /.qwen
 
 # Tauri / Rust
@@ -18,3 +18,5 @@ Thumbs.db
 # Зависимости
 node_modules/
 /src-tauri/binaries
+/src-tauri/Cargo.lock
+/tasks

@@ -8,7 +8,7 @@
   },
   "package": {
     "productName": "LocalBookmarksHub",
-    "version": "26.5.4"
+    "version": "26.8.4"
   },
   "tauri": {
     "allowlist": {
