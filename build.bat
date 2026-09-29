@@ -35,15 +35,40 @@ echo.
 echo ========================================
 echo Dev build (no installer)...
 echo ========================================
-call cargo tauri dev
+call cargo build --manifest-path src-tauri\Cargo.toml
 if errorlevel 1 goto build_error
 
+echo.
+echo ========================================
+echo Launching GUI (detached from this console)...
+echo ========================================
+set "APP_EXE=%~dp0src-tauri\target\debug\bookmarks-tauri.exe"
+if not exist "%APP_EXE%" set "APP_EXE=%~dp0src-tauri\target\debug\LocalBookmarksHub.exe"
+start "" "%APP_EXE%"
+
+echo Waiting for GUI to become ready...
+powershell -NoProfile -Command "$ok=$false; for($i=0;$i -lt 30;$i++){ try { $c=New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',14253); $c.Close(); $ok=$true; break } catch { Start-Sleep -Milliseconds 500 } }; if(-not $ok){ exit 1 }"
+if errorlevel 1 goto launch_error
+
+echo.
+echo ========================================
+echo GUI started successfully. Closing build console.
+echo The application window stays open and runs independently.
+echo ========================================
 goto :eof
 
 :build_error
 echo.
 echo ========================================
 echo ERROR: Build failed!
+echo ========================================
+pause
+exit /b 1
+
+:launch_error
+echo.
+echo ========================================
+echo ERROR: GUI failed to start (port 14253 not reachable).
 echo ========================================
 pause
 exit /b 1

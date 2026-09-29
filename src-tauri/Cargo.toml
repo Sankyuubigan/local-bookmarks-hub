@@ -1,6 +1,6 @@
 [package]
 name = "bookmarks-tauri"
-version = "26.8.4"
+version = "26.8.8"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
