@@ -36,33 +36,32 @@ function customPrompt(title, defaultValue = '') {
 }
 
 function systemLog(level, msg) {
-    try {
-        let logs = JSON.parse(localStorage.getItem('app_logs') || '[]');
-        logs.push({ time: new Date().toLocaleTimeString(), level, msg });
-        if (logs.length > 200) logs = logs.slice(-200);
-        localStorage.setItem('app_logs', JSON.stringify(logs));
-        
-        if (!document.getElementById('log-content').classList.contains('hidden')) {
-            renderLogs();
-        }
-    } catch (e) {}
+    if (!isTauri) {
+        console.log(`[${level}] ${msg}`);
+        return;
+    }
+    logFrontend(level, msg);
 }
 
-function renderLogs() {
-    const terminal = document.getElementById('log-terminal');
-    const logs = JSON.parse(localStorage.getItem('app_logs') || '[]');
-    terminal.innerHTML = logs.map(log => {
-        let colorClass = '';
-        if (log.level === 'error') colorClass = 'log-error';
-        if (log.level === 'warn') colorClass = 'log-warn';
-        if (log.level === 'success') colorClass = 'log-success';
-        return `<div class="log-entry ${colorClass}">
-            <span class="log-time">[${log.time}]</span>
-            <span class="log-level">[${log.level.toUpperCase()}]</span>
-            <span>${log.msg}</span>
-        </div>`;
-    }).join('');
-    terminal.scrollTop = terminal.scrollHeight;
+let frontendErrorsInstalled = false;
+
+// Необработанные ошибки фронта не должны быть «невидимыми» (core §2.2):
+// пишем их в единый логгер плагина и сбрасываем хронику в crash_dump.log.
+function installFrontendErrorCapture() {
+    if (frontendErrorsInstalled) return;
+    frontendErrorsInstalled = true;
+
+    window.addEventListener('error', (e) => {
+        const msg = e.message || 'неизвестная ошибка';
+        const where = e.filename ? ` (${e.filename}:${e.lineno})` : '';
+        systemLog('error', `Необработанная ошибка интерфейса: ${msg}${where}`);
+    });
+
+    window.addEventListener('unhandledrejection', (e) => {
+        const reason = e.reason;
+        const msg = reason instanceof Error ? reason.message : String(reason || 'неизвестный отказ промиса');
+        systemLog('error', `Необработанный отказ промиса: ${msg}`);
+    });
 }
 
 function showExportStatus(msg) {

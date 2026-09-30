@@ -16,11 +16,11 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 
 .main-area { flex: 1; padding: 20px 40px; overflow-y: auto; background: #0f0f0f; }
 
-#main-content.main-area, #log-content.main-area { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+#main-content.main-area, #settings-panel.main-area { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 
 .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid #383838; padding-bottom: 10px; }
 
-#main-content .header, #log-content .header { padding: 20px 40px 15px 40px; margin-bottom: 0; background: #151515; border-bottom: 1px solid #383838; box-shadow: 0 4px 15px rgba(0,0,0,0.5); z-index: 10; position: relative; flex-shrink: 0; }
+#main-content .header, #settings-panel .header { padding: 20px 40px 15px 40px; margin-bottom: 0; background: #151515; border-bottom: 1px solid #383838; box-shadow: 0 4px 15px rgba(0,0,0,0.5); z-index: 10; position: relative; flex-shrink: 0; }
 
 .btn { background: #3ea6ff; color: #0f0f0f; border: none; padding: 8px 12px; cursor: pointer; margin-bottom: 10px; width: 100%; border-radius: 18px; font-weight: bold; transition: 0.2s; }
 .btn:hover { background: #65b8ff; }
@@ -90,13 +90,25 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 #export-section { margin-bottom: 10px; padding: 10px; background: #2a2a2a; border-radius: 8px; }
 .export-path { font-size: 11px; color: #888; margin-top: 6px; word-break: break-all; line-height: 1.3; }
 
-#log-terminal { background: #000; color: #0f0; font-family: 'Courier New', Courier, monospace; padding: 15px; border-radius: 8px; flex: 1; margin: 20px 40px; overflow-y: auto; font-size: 13px; line-height: 1.5; border: 1px solid #333; }
-.log-entry { border-bottom: 1px dashed #333; padding: 4px 0; }
-.log-time { color: #888; margin-right: 10px; }
-.log-level { color: #3ea6ff; margin-right: 10px; font-weight: bold; }
-.log-error { color: #ff5555; }
-.log-warn { color: #ffaa00; }
-.log-success { color: #4CAF50; }
+
+/* ВКЛАДКИ внутри панели настроек */
+#tab-general, #tab-ytdlp, #tab-logs { flex: 1; min-height: 0; overflow-y: auto; }
+#tab-ytdlp { padding: 20px 40px; }
+
+/* Тема web-component <logs-panel> плагина tauri-plugin-logs */
+#logs-panel-host { flex: 1; min-height: 0; margin: 20px 40px; }
+#logs-panel-host, #logs-panel-host > logs-panel { display: flex; flex-direction: column; min-height: 320px; }
+:root {
+  --font: 'Segoe UI', Tahoma, sans-serif;
+  --mono-font: 'Courier New', Consolas, monospace;
+  --text: #e0e0e0;
+  --text-muted: #8a8a8a;
+  --border: #383838;
+  --logs-toolbar-bg: #1a1a1a;
+  --logs-btn-bg: #333333;
+  --logs-area-bg: #000000;
+  --logs-area-text: #d4d4d4;
+}
 
 .modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); display: flex; justify-content: center; align-items: center; z-index: 10000; }
 .modal-content { background: #212121; padding: 20px; border-radius: 8px; width: 350px; border: 1px solid #383838; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }

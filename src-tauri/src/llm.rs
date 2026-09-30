@@ -2,7 +2,6 @@
 
 use std::io::Read;
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -95,7 +94,7 @@ impl LlamaEngine {
                 let mut buf = String::new();
                 let _ = stderr.read_to_string(&mut buf);
                 if !buf.trim().is_empty() {
-                    eprintln!("[llama-server] {}", buf.trim());
+                    log::info!("[llama-server] {}", buf.trim());
                 }
             });
         }

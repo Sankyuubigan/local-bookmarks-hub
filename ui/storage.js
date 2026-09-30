@@ -2,7 +2,7 @@
 
 async function loadData() {
     systemLog('info', 'Запуск приложения. Проверка базы данных...');
-    
+
     if (isTauri) {
         if (currentFilePath) {
             try {
@@ -16,6 +16,8 @@ async function loadData() {
                 currentFilePath = null;
                 localStorage.removeItem('bookmarks_file_path');
             }
+        } else {
+            systemLog('warn', 'Путь к БД не сохранён (bookmarks_file_path пуст) — нужен выбор файла.');
         }
     } else {
         const local = localStorage.getItem('bookmarks_db');
@@ -25,13 +27,13 @@ async function loadData() {
             return;
         }
     }
-    
+
     showWelcomeScreen();
 }
 
 function showMainUI() {
     document.getElementById('welcome-screen').classList.add('hidden');
-    document.getElementById('log-content').classList.add('hidden');
+    document.getElementById('settings-panel').classList.add('hidden');
     document.getElementById('sidebar').classList.remove('hidden');
     document.getElementById('main-content').classList.remove('hidden');
     document.getElementById('folder-path').textContent = currentFilePath || 'Локальное хранилище';
@@ -60,7 +62,7 @@ function showWelcomeScreen() {
     document.getElementById('welcome-screen').classList.remove('hidden');
     document.getElementById('sidebar').classList.add('hidden');
     document.getElementById('main-content').classList.add('hidden');
-    document.getElementById('log-content').classList.add('hidden');
+    document.getElementById('settings-panel').classList.add('hidden');
     
     if (currentFilePath) {
         document.getElementById('btn-welcome-cancel').classList.remove('hidden');

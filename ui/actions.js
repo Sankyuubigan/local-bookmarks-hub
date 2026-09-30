@@ -4,11 +4,15 @@ function setupEventListeners() {
     document.getElementById('btn-welcome-open').addEventListener('click', async () => {
         if (!isTauri) return alert('Доступно только в Tauri');
         try {
+            systemLog('info', 'Открываю диалог выбора файла БД...');
             const selected = await open({ filters:[{ name: 'JSON', extensions: ['json'] }] });
             if (selected) {
                 currentFilePath = selected;
                 localStorage.setItem('bookmarks_file_path', currentFilePath);
+                systemLog('info', `Файл БД выбран: ${currentFilePath}`);
                 await loadData();
+            } else {
+                systemLog('warn', 'Диалог выбора БД закрыт без выбора файла.');
             }
         } catch (e) {
             systemLog('error', `Ошибка выбора файла: ${e.message || e}`);
@@ -37,27 +41,27 @@ function setupEventListeners() {
     document.getElementById('btn-welcome-cancel').addEventListener('click', showMainUI);
     
     document.getElementById('gear-btn').addEventListener('click', async () => {
-        const logContent = document.getElementById('log-content');
-        
-        if (logContent.classList.contains('hidden')) {
+        const settingsPanel = document.getElementById('settings-panel');
+
+        if (settingsPanel.classList.contains('hidden')) {
             document.getElementById('main-content').classList.add('hidden');
             document.getElementById('welcome-screen').classList.add('hidden');
             document.getElementById('sidebar').classList.add('hidden');
-            logContent.classList.remove('hidden');
-            renderLogs();
-            
-            if (isTauri && getVersion) {
+            settingsPanel.classList.remove('hidden');
+
+            if (isTauri) {
                 try {
                     const version = await getVersion();
                     document.getElementById('app-version-display').innerText = version;
                 } catch (e) {
+                    systemLog('error', `Не удалось получить версию: ${e.message || e}`);
                     document.getElementById('app-version-display').innerText = 'Ошибка';
                 }
             } else {
-                document.getElementById('app-version-display').innerText = 'Web-версия';
+                document.getElementById('app-version-display').innerText = 'Веб-версия';
             }
         } else {
-            logContent.classList.add('hidden');
+            settingsPanel.classList.add('hidden');
             if (currentFilePath) {
                 showMainUI();
             } else {
@@ -65,60 +69,48 @@ function setupEventListeners() {
             }
         }
     });
-    
+
     document.getElementById('btn-close-logs').addEventListener('click', () => {
-        document.getElementById('log-content').classList.add('hidden');
+        document.getElementById('settings-panel').classList.add('hidden');
         if (currentFilePath) {
             showMainUI();
         } else {
             showWelcomeScreen();
         }
     });
-    
+
     const btnCheckUpdates = document.getElementById('btn-check-updates');
     if (btnCheckUpdates) {
         btnCheckUpdates.addEventListener('click', async () => {
-            if (!isTauri || !checkUpdate) return;
+            if (!isTauri) return;
             try {
                 btnCheckUpdates.innerText = '⏳ Проверка...';
                 btnCheckUpdates.disabled = true;
-                const { shouldUpdate, manifest } = await checkUpdate();
+                const { shouldUpdate, version, _update } = await checkUpdate();
                 if (shouldUpdate) {
-                    systemLog('info', `Найдено обновление: v${manifest.version}. Скачивание и установка...`);
+                    systemLog('info', `Найдено обновление: v${version}. Скачивание и установка...`);
                     btnCheckUpdates.innerText = '📥 Установка...';
-                    await installUpdate();
+                    await installUpdate(_update);
                     systemLog('success', 'Обновление установлено! Перезапуск...');
-                    if (relaunchApp) await relaunchApp();
-                    else alert('Обновление установлено! Пожалуйста, перезапустите приложение вручную.');
+                    await relaunchApp();
                 } else {
-                    systemLog('info', 'У вас установлена последняя версия.');
+                    systemLog('info', 'Установлена последняя версия.');
                     alert('У вас уже установлена самая последняя версия!');
                     btnCheckUpdates.innerText = '🔄 Проверить обновления';
                     btnCheckUpdates.disabled = false;
                 }
             } catch (e) {
                 systemLog('error', `Ошибка при проверке обновлений: ${e.message || e}`);
-                alert('Ошибка при проверке обновлений. Проверьте логи.');
+                alert('Ошибка при проверке обновлений. Подробности в логах.');
                 btnCheckUpdates.innerText = '🔄 Проверить обновления';
                 btnCheckUpdates.disabled = false;
             }
         });
     }
-    
+
     document.getElementById('btn-show-ext-instructions').addEventListener('click', () => {
         const extDiv = document.getElementById('ext-instructions');
         extDiv.classList.toggle('hidden');
-    });
-    
-    document.getElementById('btn-clear-logs').addEventListener('click', () => {
-        localStorage.removeItem('app_logs');
-        renderLogs();
-    });
-    
-    document.getElementById('btn-copy-logs').addEventListener('click', () => {
-        const text = document.getElementById('log-terminal').innerText;
-        navigator.clipboard.writeText(text);
-        alert('Логи скопированы!');
     });
 
     document.getElementById('btn-change-db').addEventListener('click', showWelcomeScreen);
@@ -266,7 +258,7 @@ function setupEventListeners() {
                 document.getElementById('download-progress-container').classList.remove('hidden');
                 document.getElementById('btn-download-model').disabled = true;
                 
-                await invoke('download_model', { url: url, destPath: savePath });
+                await tauriInvoke('download_model', { url: url, destPath: savePath });
                 
                 aiSettings.modelPath = savePath;
                 saveAiSettings();
@@ -477,8 +469,8 @@ async function deleteAnyItem(id) {
     let confirmed = false;
     let msg = idsToDelete.length > 1 ? `Удалить ${idsToDelete.length} элементов?` : 'Удалить этот элемент?';
     
-    if (isTauri && ask) {
-        confirmed = await ask(msg, { title: 'Подтверждение', type: 'warning' });
+    if (isTauri) {
+        confirmed = await ask(msg, { title: 'Подтверждение', kind: 'warning' });
     } else {
         confirmed = confirm(msg);
     }
@@ -603,7 +595,7 @@ async function handleSummaryAction(itemId) {
         }
         
         try {
-            const resultText = await invoke('start_processing', {
+            const resultText = await tauriInvoke('start_processing', {
                 modelPath: aiSettings.modelPath,
                 url: item.url,
                 includeTimestamps: aiSettings.includeTimestamps,
@@ -648,7 +640,7 @@ function handleGridClick(e) {
     }
 
     if (target.classList.contains('action-stop-summary')) {
-        if (isTauri) invoke('stop_processing');
+        if (isTauri) tauriInvoke('stop_processing').catch(e => systemLog('error', `Отмена не удалась: ${e.message || e}`));
         cleanupInlineProgress(id);
         return;
     }
