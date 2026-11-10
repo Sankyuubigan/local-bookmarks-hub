@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "bookmarks-tauri"
-version = "26.9.17"
+version = "26.11.4"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -1942,6 +1942,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "json-store"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jsonptr"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1959,16 +1969,6 @@ checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags 2.11.1",
  "serde",
-]
-
-[[package]]
-name = "ko-json-store"
-version = "0.1.0"
-dependencies = [
- "fs2",
- "log",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -4280,7 +4280,7 @@ name = "tauri-plugin-ytdlp"
 version = "0.1.0"
 dependencies = [
  "futures-util",
- "ko-json-store",
+ "json-store",
  "lazy_static",
  "log",
  "regex",
