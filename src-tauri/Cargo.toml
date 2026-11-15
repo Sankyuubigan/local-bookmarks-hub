@@ -14,8 +14,8 @@ tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
-tauri-plugin-logs = { path = "../../cross-app-plugins/tauri-plugin-logs" }
-tauri-plugin-ytdlp = { path = "../../cross-app-plugins/tauri-plugin-ytdlp" }
+plugin-log-collector = { path = "../../cross-app-plugins/plugin-log-collector" }
+plugin-ytdlp-wrapper = { path = "../../cross-app-plugins/plugin-ytdlp-wrapper" }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -102,12 +102,12 @@ async fn get_engine_status() -> Result<serde_json::Value, String> {
 }
 
 fn main() {
-    tauri_plugin_logs::early_init("bookmarks.log");
-    tauri_plugin_logs::early_log("INFO", "=== запуск LocalBookmarksHub ===");
+    plugin_log_collector::early_init("bookmarks.log");
+    plugin_log_collector::early_log("INFO", "=== запуск LocalBookmarksHub ===");
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_logs::init())
-        .plugin(tauri_plugin_ytdlp::init())
+        .plugin(plugin_log_collector::init())
+        .plugin(plugin_ytdlp_wrapper::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
