@@ -1,0 +1,17 @@
+{
+  "repo": "Sankyuubigan/local-bookmarks-hub",
+  "branch": "main",
+  "kind": "tauri",
+  "appExe": "bookmarks-tauri",
+  "productName": "LocalBookmarksHub",
+  "npmInstallArgs": ["--legacy-peer-deps"],
+  "syncDirs": [],
+  "vcRedist": false,
+  "signing": {
+    "keyPath": "",
+    "passwordFile": "",
+    "password": ""
+  },
+  "syncPackageJsonVersion": false,
+  "releaseNotesTemplate": "Auto release ${product} ${tag}"
+}

@@ -21,3 +21,5 @@ node_modules/
 /src-tauri/Cargo.lock
 /tasks
 src-tauri/Cargo.lock
+/src-tauri/tauri-dev-override.json
+/temp/

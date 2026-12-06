@@ -1,74 +1,64 @@
 @echo off
-cd /d "%~dp0"
+setlocal enableextensions
 
-echo ========================================
-echo Updating version to Year.Month.Build...
-echo ========================================
-powershell -Command "$confPath='src-tauri\tauri.conf.json'; $confText=[System.IO.File]::ReadAllText($confPath); $confText -match '\"version\"\s*:\s*\"(\d+)\.(\d+)\.(\d+)\"' | Out-Null; $oldMaj=$matches[1]; $oldMin=$matches[2]; $oldPat=[int]$matches[3]; $newMaj=(Get-Date).ToString('yy'); $newMin=[int]((Get-Date).ToString('MM')); if ($oldMaj -eq $newMaj -and $oldMin -eq $newMin) { $newPat = $oldPat + 1 } else { $newPat = 1 }; $version=\"$newMaj.$newMin.$newPat\"; $utf8NoBom = New-Object System.Text.UTF8Encoding $false; $confText=$confText -replace '\"version\"\s*:\s*\".*?\"', \"`\"version`\": `\"$version`\"\";[System.IO.File]::WriteAllText($confPath, $confText, $utf8NoBom); $cargoPath='src-tauri\Cargo.toml'; $cargoText=[System.IO.File]::ReadAllText($cargoPath); $cargoText=$cargoText -replace '(?m)^version\s*=\s*\".*?\"', \"version = `\"$version`\"\"; [System.IO.File]::WriteAllText($cargoPath, $cargoText, $utf8NoBom); Write-Host \"Local version updated to: $version\""
-
-echo.
-echo ========================================
-echo Initializing MSVC environment...
-echo ========================================
-if defined VSINSTALLDIR (
-  echo MSVC environment already loaded.
-) else (
-  if exist "D:\Programs\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" (
-    call "D:\Programs\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
-  ) else (
-    call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
+REM %~dp0 ends with a backslash. Passing it as --project "%PROJ%" makes
+REM the C runtime swallow the NEXT argument (and leaves a stray quote
+REM inside the path). %%~fI normalizes it without a trailing slash.
+for %%I in ("%~dp0.") do set "PROJ=%%~fI"
+REM Project = tauri (src-tauri\tauri.conf.json) OR cargo (Cargo.toml, kind=cargo).
+if not exist "%PROJ%\src-tauri\tauri.conf.json" (
+  if not exist "%PROJ%\Cargo.toml" (
+    echo [ERROR] Project root must contain src-tauri\tauri.conf.json or Cargo.toml
+    pause
+    exit /b 1
   )
 )
 
-REM Reset sccache wrappers so cargo can find cl.exe (rules.md 6.1)
+set "TOOLKIT=%BUILD_TOOLKIT%"
+if "%TOOLKIT%"=="" set "TOOLKIT=%~dp0..\cross-app-plugins\rust-build-toolkit\cli.cjs"
+REM Fallback #2: the project itself lives INSIDE cross-app-plugins (plugin-*, updater-core, ...).
+if not exist "%TOOLKIT%" set "TOOLKIT=%~dp0..\rust-build-toolkit\cli.cjs"
+if not exist "%TOOLKIT%" (
+  echo [ERROR] Tauri build toolkit not found: "%TOOLKIT%"
+  echo Set env BUILD_TOOLKIT to the toolkit cli.cjs, or place the
+  echo toolkit folder at: cross-app-plugins\rust-build-toolkit
+  pause
+  exit /b 1
+)
+
+REM --- Find VS and init MSVC environment ---
+set "VS_INIT_OK="
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath 2^>nul`) do (
+    if exist "%%i\VC\Auxiliary\Build\vcvarsall.bat" (
+        call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul 2>&1
+        set "VS_INIT_OK=1"
+    )
+)
+if not defined VS_INIT_OK (
+  echo [ERROR] Visual Studio not found. vswhere. Install VS with C++ workload.
+  pause
+  exit /b 1
+)
+
+REM --- Reset sccache wrappers so they do not leak into cargo ---
 set "CC="
 set "CXX="
 set "CMAKE_C_COMPILER_LAUNCHER="
+set "CMAKE_CXX_COMPILER_LAUNCHER="
 set "RUSTC_WRAPPER="
 set "CARGO_BUILD_RUSTC_WRAPPER="
 
-REM Keys for local build
-set "TAURI_PRIVATE_KEY=%~dp0~\.tauri\bookmarks.key"
-set "TAURI_KEY_PASSWORD=123"
+REM --- Unset profile env overrides; profile lives only in Cargo.toml ---
+set "CARGO_PROFILE_RELEASE_LTO="
+set "CARGO_PROFILE_RELEASE_CODEGEN_UNITS="
+set "CARGO_PROFILE_RELEASE_STRIP="
 
-echo.
-echo ========================================
-echo Dev build (no installer)...
-echo ========================================
-call cargo build --manifest-path src-tauri\Cargo.toml
-if errorlevel 1 goto build_error
+node "%TOOLKIT%" build --project "%PROJ%"
+if errorlevel 1 (
+  echo [ERROR] Build failed.
+  pause
+  exit /b 1
+)
 
-echo.
-echo ========================================
-echo Launching GUI (detached from this console)...
-echo ========================================
-set "APP_EXE=%~dp0src-tauri\target\debug\bookmarks-tauri.exe"
-if not exist "%APP_EXE%" set "APP_EXE=%~dp0src-tauri\target\debug\LocalBookmarksHub.exe"
-start "" "%APP_EXE%"
-
-echo Waiting for GUI to become ready...
-powershell -NoProfile -Command "$ok=$false; for($i=0;$i -lt 30;$i++){ try { $c=New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',14253); $c.Close(); $ok=$true; break } catch { Start-Sleep -Milliseconds 500 } }; if(-not $ok){ exit 1 }"
-if errorlevel 1 goto launch_error
-
-echo.
-echo ========================================
-echo GUI started successfully. Closing build console.
-echo The application window stays open and runs independently.
-echo ========================================
-goto :eof
-
-:build_error
-echo.
-echo ========================================
-echo ERROR: Build failed!
-echo ========================================
-pause
-exit /b 1
-
-:launch_error
-echo.
-echo ========================================
-echo ERROR: GUI failed to start (port 14253 not reachable).
-echo ========================================
-pause
-exit /b 1
+echo [+DONE] build.bat finished.
+endlocal

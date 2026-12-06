@@ -1,0 +1,61 @@
+@echo off
+setlocal enableextensions
+
+REM %~dp0 ends with a backslash. Passing it as --project "%PROJ%" makes
+REM the C runtime swallow the NEXT argument (and leaves a stray quote
+REM inside the path). %%~fI normalizes it without a trailing slash.
+for %%I in ("%~dp0.") do set "PROJ=%%~fI"
+REM Project = tauri (src-tauri\tauri.conf.json) OR cargo (Cargo.toml, kind=cargo).
+if not exist "%PROJ%\src-tauri\tauri.conf.json" (
+  if not exist "%PROJ%\Cargo.toml" (
+    echo [ERROR] Project root must contain src-tauri\tauri.conf.json or Cargo.toml
+    pause
+    exit /b 1
+  )
+)
+
+set "TOOLKIT=%BUILD_TOOLKIT%"
+if "%TOOLKIT%"=="" set "TOOLKIT=%~dp0..\cross-app-plugins\rust-build-toolkit\cli.cjs"
+REM Fallback #2: the project itself lives INSIDE cross-app-plugins (plugin-*, updater-core, ...).
+if not exist "%TOOLKIT%" set "TOOLKIT=%~dp0..\rust-build-toolkit\cli.cjs"
+if not exist "%TOOLKIT%" (
+  echo [ERROR] Tauri build toolkit not found: "%TOOLKIT%"
+  echo Set env BUILD_TOOLKIT to the toolkit cli.cjs, or place the
+  echo toolkit folder at: cross-app-plugins\rust-build-toolkit
+  pause
+  exit /b 1
+)
+
+set "VS_INIT_OK="
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath 2^>nul`) do (
+    if exist "%%i\VC\Auxiliary\Build\vcvarsall.bat" (
+        call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul 2>&1
+        set "VS_INIT_OK=1"
+    )
+)
+if not defined VS_INIT_OK (
+  echo [ERROR] Visual Studio not found. vswhere. Install VS with C++ workload.
+  pause
+  exit /b 1
+)
+
+set "CC="
+set "CXX="
+set "CMAKE_C_COMPILER_LAUNCHER="
+set "CMAKE_CXX_COMPILER_LAUNCHER="
+set "RUSTC_WRAPPER="
+set "CARGO_BUILD_RUSTC_WRAPPER="
+
+set "CARGO_PROFILE_RELEASE_LTO="
+set "CARGO_PROFILE_RELEASE_CODEGEN_UNITS="
+set "CARGO_PROFILE_RELEASE_STRIP="
+
+node "%TOOLKIT%" test --project "%PROJ%" %*
+if errorlevel 1 (
+  echo [ERROR] Tests failed.
+  pause
+  exit /b 1
+)
+
+echo [+DONE] test.bat finished.
+endlocal

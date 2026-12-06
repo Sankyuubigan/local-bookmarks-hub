@@ -90,14 +90,14 @@ fn load_prompt(filename: &str) -> String {
         }
     }
     
-    format!("РћРЁРР‘РљРђ: Р¤Р°Р№Р» РїСЂРѕРјРїС‚Р° {} РЅРµ РЅР°Р№РґРµРЅ РІ РїР°РїРєРµ prompts!", filename)
+    format!("ОШИБКА: Файл промпта {} не найден в папке prompts!", filename)
 }
 
 pub async fn fetch_sponsorblock(url: &str) -> Result<Vec<(f64, f64)>, String> {
     let re = Regex::new(r"(?:v=|youtu\.be/|embed/|shorts/)([a-zA-Z0-9_-]{11})").unwrap();
     let video_id = match re.captures(url) {
         Some(cap) => cap[1].to_string(),
-        None => return Err("РќРµ СѓРґР°Р»РѕСЃСЊ РЅР°Р№С‚Рё ID РІРёРґРµРѕ РІ СЃСЃС‹Р»РєРµ".to_string()),
+        None => return Err("Не удалось найти ID видео в ссылке".to_string()),
     };
 
     let api_url = format!(
@@ -112,7 +112,7 @@ pub async fn fetch_sponsorblock(url: &str) -> Result<Vec<(f64, f64)>, String> {
     }
     
     if !resp.status().is_success() {
-        return Err(format!("РљРѕРґ РѕС‚РІРµС‚Р°: {}", resp.status()));
+        return Err(format!("Код ответа: {}", resp.status()));
     }
 
     let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
@@ -170,7 +170,7 @@ pub async fn fetch_media_data(app: &AppHandle, url: &str, cancel_flag: Arc<Atomi
     }
 
     if let (Some(sub), Some(info)) = (&sub_path_opt, &info_path_opt) {
-        log::info!("вњ… РЎСѓР±С‚РёС‚СЂС‹ Рё РјРµС‚Р°РґР°РЅРЅС‹Рµ РЅР°Р№РґРµРЅС‹ РІ РєСЌС€e. РџСЂРѕРїСѓСЃРєР°РµРј СЃРєР°С‡РёРІР°РЅРёРµ.");
+        log::info!("✅ Субтитры и метаданные найдены в кэшe. Пропускаем скачивание.");
         return Ok((sub.clone(), info.clone()));
     }
 
@@ -179,12 +179,12 @@ pub async fn fetch_media_data(app: &AppHandle, url: &str, cancel_flag: Arc<Atomi
     
     let js_runtime_arg = format!("node:{}", node_path.to_string_lossy());
     
-    emit_status(app, "РџРѕР»СѓС‡РµРЅРёРµ РґР°РЅРЅС‹С… (yt-dlp)...", 2);
-    log::info!("РСЃРїРѕР»СЊР·СѓРµРј JS РґРІРёР¶РѕРє: {}", js_runtime_arg);
-    log::info!("Р Р°Р±РѕС‡Р°СЏ РїР°РїРєР°: {}", temp_dir.to_string_lossy());
-    log::info!("РЎРєР°С‡РёРІР°РЅРёРµ РЅРµРґРѕСЃС‚Р°СЋС‰РёС… СЃСѓР±С‚РёС‚СЂРѕРІ РёР»Рё РјРµС‚Р°РґР°РЅРЅС‹С…...");
+    emit_status(app, "Получение данных (yt-dlp)...", 2);
+    log::info!("Используем JS движок: {}", js_runtime_arg);
+    log::info!("Рабочая папка: {}", temp_dir.to_string_lossy());
+    log::info!("Скачивание недостающих субтитров или метаданных...");
     
-    // РЈР±СЂР°Р»Рё РїСЂРѕР±Р»РµРјРЅС‹Рµ С„Р»Р°РіРё, РѕСЃС‚Р°РІРёР»Рё С‚РѕР»СЊРєРѕ Р±Р°Р·РѕРІС‹Рµ Рё Р·Р°РґРµСЂР¶РєСѓ
+    // Убрали проблемные флаги, оставили только базовые и задержку
     let args = vec![
         "--write-auto-sub",
         "--write-subs",
@@ -201,7 +201,7 @@ pub async fn fetch_media_data(app: &AppHandle, url: &str, cancel_flag: Arc<Atomi
     ];
 
     let cmd_str = format!("\"{}\" {}", yt_dlp_path.to_string_lossy(), args.join(" "));
-    log::info!("рџљЂ Р—Р°РїСѓСЃРє yt-dlp. РљРѕРјР°РЅРґР°:\n{}", cmd_str);
+    log::info!("🚀 Запуск yt-dlp. Команда:\n{}", cmd_str);
 
     let mut cmd = Command::new(&yt_dlp_path);
     cmd.current_dir(&temp_dir)
@@ -215,16 +215,16 @@ pub async fn fetch_media_data(app: &AppHandle, url: &str, cancel_flag: Arc<Atomi
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let mut child = cmd.spawn().map_err(|e| format!("РћС€РёР±РєР° Р·Р°РїСѓСЃРєР° yt-dlp: {}", e))?;
+    let mut child = cmd.spawn().map_err(|e| format!("Ошибка запуска yt-dlp: {}", e))?;
 
     let output = loop {
         if cancel_flag.load(Ordering::SeqCst) {
             let _ = child.kill().await;
-            return Err("РЎРєР°С‡РёРІР°РЅРёРµ РїСЂРµСЂРІР°РЅРѕ РїРѕР»СЊР·РѕРІР°С‚РµР»РµРј".to_string());
+            return Err("Скачивание прервано пользователем".to_string());
         }
         
         if let Ok(Some(_)) = child.try_wait() {
-            break child.wait_with_output().await.map_err(|e| format!("РћС€РёР±РєР° РѕР¶РёРґР°РЅРёСЏ yt-dlp: {}", e))?;
+            break child.wait_with_output().await.map_err(|e| format!("Ошибка ожидания yt-dlp: {}", e))?;
         }
         
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -273,23 +273,23 @@ pub async fn fetch_media_data(app: &AppHandle, url: &str, cancel_flag: Arc<Atomi
     };
 
     if let Some(sub_path) = final_sub_path {
-        log::info!("вњ… Р”Р°РЅРЅС‹Рµ СѓСЃРїРµС€РЅРѕ СЃРєР°С‡Р°РЅС‹ Рё СЃРѕС…СЂР°РЅРµРЅС‹ РІ РєСЌС€.");
+        log::info!("✅ Данные успешно скачаны и сохранены в кэш.");
         return Ok((sub_path, info_result));
     }
 
-    // РћР±СЂР°Р±РѕС‚РєР° Р±Р»РѕРєРёСЂРѕРІРєРё РїРѕ IP РѕС‚ YouTube
+    // Обработка блокировки по IP от YouTube
     if stderr_str.contains("HTTP Error 429") {
-        return Err("YouTube РІСЂРµРјРµРЅРЅРѕ Р·Р°Р±Р»РѕРєРёСЂРѕРІР°Р» РІР°С€ IP-Р°РґСЂРµСЃ Р·Р° С‡Р°СЃС‚С‹Рµ Р·Р°РїСЂРѕСЃС‹ (РћС€РёР±РєР° 429).\nРџРѕР¶Р°Р»СѓР№СЃС‚Р°, РІРєР»СЋС‡РёС‚Рµ VPN РёР»Рё РїРѕРґРѕР¶РґРёС‚Рµ РїР°СЂСѓ С‡Р°СЃРѕРІ.".to_string());
+        return Err("YouTube временно заблокировал ваш IP-адрес за частые запросы (Ошибка 429).\nПожалуйста, включите VPN или подождите пару часов.".to_string());
     }
 
-    Err(format!("РЎСѓР±С‚РёС‚СЂС‹ РЅРµ РЅР°Р№РґРµРЅС‹ РїРѕСЃР»Рµ СЃРєР°С‡РёРІР°РЅРёСЏ.\nР’РѕР·РјРѕР¶РЅРѕ, Сѓ РІРёРґРµРѕ РЅРµС‚ СЃСѓР±С‚РёС‚СЂРѕРІ.\nР”РµС‚Р°Р»Рё РѕС€РёР±РєРё yt-dlp:\n{}", stderr_str.trim()))
+    Err(format!("Субтитры не найдены после скачивания.\nВозможно, у видео нет субтитров.\nДетали ошибки yt-dlp:\n{}", stderr_str.trim()))
 }
 
 fn is_ad_chapter(title: &str) -> bool {
     let lower = title.to_lowercase();
-    lower.contains("СЂРµРєР»Р°Рј") || lower.contains("СЃРїРѕРЅСЃРѕСЂ") || lower.contains("РёРЅС‚РµРіСЂР°С†Рё") || 
-    lower.contains("boosty") || lower.contains("РїР°С‚СЂРµРѕРЅ") || lower.contains("patreon") ||
-    lower.contains("РїРѕРґРїРёС€") || lower.contains("С‚РµР»РµРіСЂР°Рј")
+    lower.contains("реклам") || lower.contains("спонсор") || lower.contains("интеграци") ||
+    lower.contains("boosty") || lower.contains("патреон") || lower.contains("patreon") ||
+    lower.contains("подпиш") || lower.contains("телеграм")
 }
 
 pub fn run_smart_summary(
@@ -306,18 +306,18 @@ pub fn run_smart_summary(
 ) -> Result<String, String> {
     let start_time = Instant::now();
 
-    emit_status(&app, "Р§С‚РµРЅРёРµ С„Р°Р№Р»Р° СЃСѓР±С‚РёС‚СЂРѕРІ...", 5);
+    emit_status(&app, "Чтение файла субтитров...", 5);
     let raw_segments = load_subtitles(&sub_path)?;
     if raw_segments.is_empty() {
-        return Err("РЎСѓР±С‚РёС‚СЂС‹ РїСѓСЃС‚С‹ РёР»Рё РЅРµ РЅР°Р№РґРµРЅС‹.".to_string());
+        return Err("Субтитры пусты или не найдены.".to_string());
     }
 
     let chapters = load_chapters(&info_path);
     let video_title = load_video_title(&info_path);
     if !chapters.is_empty() {
-        log::info!("вњ… Р—Р°РіСЂСѓР¶РµРЅРѕ {} РіР»Р°РІ Р°РІС‚РѕСЂР°.", chapters.len());
+        log::info!("✅ Загружено {} глав автора.", chapters.len());
     }
-    log::info!("РќР°Р·РІР°РЅРёРµ РІРёРґРµРѕ: {}", video_title);
+    log::info!("Название видео: {}", video_title);
     
     let mut segments = Vec::new();
     let mut ads_skipped = 0;
@@ -352,36 +352,36 @@ pub fn run_smart_summary(
     }
 
     if segments.is_empty() {
-        return Err("РџРѕСЃР»Рµ С„РёР»СЊС‚СЂР°С†РёРё СЂРµРєР»Р°РјС‹ РЅРµ РѕСЃС‚Р°Р»РѕСЃСЊ СЃСѓР±С‚РёС‚СЂРѕРІ РґР»СЏ Р°РЅР°Р»РёР·Р°.".to_string());
+        return Err("После фильтрации рекламы не осталось субтитров для анализа.".to_string());
     }
 
     if ads_skipped > 0 {
-        log::info!("рџ—‘пёЏ РЈРґР°Р»РµРЅРѕ {} СЃРµРіРјРµРЅС‚РѕРІ СЃ СЂРµРєР»Р°РјРѕР№ (SponsorBlock + Р“Р»Р°РІС‹)!", ads_skipped);
+        log::info!("🗑️ Удалено {} сегментов с рекламой (SponsorBlock + Главы)!", ads_skipped);
     }
-    log::info!("Рљ РѕР±СЂР°Р±РѕС‚РєРµ РіРѕС‚РѕРІРѕ {} СЃРµРіРјРµРЅС‚РѕРІ СЃСѓР±С‚РёС‚СЂРѕРІ.", segments.len());
+    log::info!("К обработке готово {} сегментов субтитров.", segments.len());
 
     let mut full_text = String::new();
     for s in &segments {
         full_text.push_str(&format!("[{}] {}\n", s.get_clean_start(), s.text));
     }
 
-    emit_status(&app, "Р—Р°РіСЂСѓР·РєР° РјРѕРґРµР»Рё РІ VRAM...", 10);
+    emit_status(&app, "Загрузка модели в VRAM...", 10);
     let engine = LlamaEngine::new(&model_path, context_size, kv_quantization)?;
 
-    if cancel_flag.load(Ordering::SeqCst) { return Err("РћС‚РјРµРЅРµРЅРѕ".to_string()); }
+    if cancel_flag.load(Ordering::SeqCst) { return Err("Отменено".to_string()); }
 
     let exact_tokens = engine.count_tokens(&full_text)?;
     let limit_tokens = (context_size as f64 * 0.85) as usize; 
     
-    log::info!("Р Р°Р·РјРµСЂ С‚РµРєСЃС‚Р°: {} С‚РѕРєРµРЅРѕРІ. РљРѕРЅС‚РµРєСЃС‚: {} (KV Quant: {}).", exact_tokens, context_size, kv_quantization);
+    log::info!("Размер текста: {} токенов. Контекст: {} (KV Quant: {}).", exact_tokens, context_size, kv_quantization);
 
     let mut sys_map = load_prompt("system_map.txt");
     let mut sys_final = load_prompt("system_final.txt");
 
     let time_instruction = if include_timestamps {
-        "\nРћР±СЏР·Р°С‚РµР»СЊРЅРѕ СЃРѕС…СЂР°РЅСЏР№ С‚Р°Р№РјРєРѕРґС‹ [РњРњ:РЎРЎ] РґР»СЏ РєР°Р¶РґРѕР№ РЅРѕРІРѕСЃС‚Рё/С‚РµРјС‹."
+        "\nОбязательно сохраняй таймкоды [ММ:СС] для каждой новости/темы."
     } else {
-        "\nР’РђР–РќРћ: РџРёС€Рё С‚РµРєСЃС‚ Р±РµР· С‚Р°Р№РјРєРѕРґРѕРІ. РЎС‚СЂРѕРіРѕ Р·Р°РїСЂРµС‰РµРЅРѕ РїРёСЃР°С‚СЊ РІ РєРѕРЅС†Рµ РїСЂРёРјРµС‡Р°РЅРёСЏ РІСЂРѕРґРµ 'С‚Р°Р№РјРєРѕРґС‹ РЅРµ СѓРєР°Р·Р°РЅС‹'."
+        "\nВАЖНО: Пиши текст без таймкодов. Строго запрещено писать в конце примечания вроде 'таймкоды не указаны'."
     };
 
     sys_map.push_str(time_instruction);
@@ -390,9 +390,9 @@ pub fn run_smart_summary(
     let final_result: String;
 
     if exact_tokens < limit_tokens {
-        emit_status(&app, "РћР±СЂР°Р±РѕС‚РєР° РІСЃРµРіРѕ РІРёРґРµРѕ Р·Р° РѕРґРёРЅ СЂР°Р·...", 20);
-        log::info!("РўРµРєСЃС‚ РїРѕРјРµС‰Р°РµС‚СЃСЏ РІ РєРѕРЅС‚РµРєСЃС‚. РћР±СЂР°Р±Р°С‚С‹РІР°РµРј С†РµР»РёРєРѕРј...");
-        let user_prompt = format!("РќРђР—Р’РђРќРР• Р’РР”Р•Рћ: {}\nР’РҐРћР”РќР«Р• Р”РђРќРќР«Р• (РўРµРєСЃС‚ РІРёРґРµРѕ):\n{}", video_title, full_text);
+        emit_status(&app, "Обработка всего видео за один раз...", 20);
+        log::info!("Текст помещается в контекст. Обрабатываем целиком...");
+        let user_prompt = format!("НАЗВАНИЕ ВИДЕО: {}\nВХОДНЫЕ ДАННЫЕ (Текст видео):\n{}", video_title, full_text);
         
         let app_clone = app.clone();
         final_result = engine.generate(&sys_final, &user_prompt, 2500, temperature, cancel_flag.clone(), move |local_p, msg| {
@@ -400,49 +400,49 @@ pub fn run_smart_summary(
             emit_status(&app_clone, msg, global_p as u8);
         })?;
     } else {
-        emit_status(&app, "РЈРјРЅРѕРµ СЂР°Р·Р±РёРµРЅРёРµ С‚РµРєСЃС‚Р°...", 20);
+        emit_status(&app, "Умное разбиение текста...", 20);
         let chunks = smart_chunking_with_overlap(&engine, &segments, limit_tokens);
         let total_chunks = chunks.len();
-        log::info!("РўРµРєСЃС‚ СЃР»РёС€РєРѕРј Р±РѕР»СЊС€РѕР№. Р Р°Р·Р±РёС‚ РЅР° {} С‡Р°СЃС‚РµР№.", total_chunks);
+        log::info!("Текст слишком большой. Разбит на {} частей.", total_chunks);
         let mut chunk_summaries = Vec::new();
 
         for (i, chunk_text) in chunks.iter().enumerate() {
-            if cancel_flag.load(Ordering::SeqCst) { return Err("РћС‚РјРµРЅРµРЅРѕ".to_string()); }
+            if cancel_flag.load(Ordering::SeqCst) { return Err("Отменено".to_string()); }
             
-            log::info!("-> РћР±СЂР°Р±РѕС‚РєР° С‡Р°СЃС‚Рё {} РёР· {}...", i + 1, total_chunks);
+            log::info!("-> Обработка части {} из {}...", i + 1, total_chunks);
             
             let base_percent = 20.0 + ((i as f64 / total_chunks as f64) * 60.0);
             let chunk_step = 60.0 / total_chunks as f64;
             
-            let user_prompt = format!("РќРђР—Р’РђРќРР• Р’РР”Р•Рћ: {}\nРљРЈРЎРћРљ РўР РђРќРЎРљР РРџРўРђ:\n{}", video_title, chunk_text);
+            let user_prompt = format!("НАЗВАНИЕ ВИДЕО: {}\nКУСОК ТРАНСКРИПТА:\n{}", video_title, chunk_text);
             
             let app_clone = app.clone();
             let out = engine.generate(&sys_map, &user_prompt, 1000, temperature, cancel_flag.clone(), move |local_p, msg| {
                 let global_p = base_percent + (local_p as f64 / 100.0 * chunk_step);
-                emit_status(&app_clone, &format!("[Р§Р°СЃС‚СЊ {}/{}] {}", i + 1, total_chunks, msg), global_p as u8);
+                emit_status(&app_clone, &format!("[Часть {}/{}] {}", i + 1, total_chunks, msg), global_p as u8);
             })?;
             
             let clean_out = out.trim().to_uppercase();
-            if clean_out.contains("Р Р•РљР›РђРњРђ") {
-                log::info!("->[Р РµРІРёР·РѕСЂ] Р§Р°СЃС‚СЊ {} СЂР°СЃРїРѕР·РЅР°РЅР° РєР°Рє Р Р•РљР›РђРњРђ. РЈРґР°Р»СЏРµРј.", i + 1);
-            } else if clean_out.contains("РќР•Рў Р’РђР–РќРћР™ РРќР¤РћР РњРђР¦РР") {
-                log::info!("->[Р РµРІРёР·РѕСЂ] Р§Р°СЃС‚СЊ {} РїСѓСЃС‚Р°СЏ. РџСЂРѕРїСѓСЃРєР°РµРј.", i + 1);
+            if clean_out.contains("РЕКЛАМА") {
+                log::info!("->[Ревизор] Часть {} распознана как РЕКЛАМА. Удаляем.", i + 1);
+            } else if clean_out.contains("НЕТ ВАЖНОЙ ИНФОРМАЦИИ") {
+                log::info!("->[Ревизор] Часть {} пустая. Пропускаем.", i + 1);
             } else {
                 chunk_summaries.push(out);
             }
         }
 
-        if cancel_flag.load(Ordering::SeqCst) { return Err("РћС‚РјРµРЅРµРЅРѕ".to_string()); }
-        emit_status(&app, "Р¤РёРЅР°Р»СЊРЅР°СЏ СЃР±РѕСЂРєР° РѕС‚С‡РµС‚Р°...", 80);
-        log::info!("-> Р¤РёРЅР°Р»СЊРЅР°СЏ СЃР±РѕСЂРєР° Рё РѕР±СЉРµРґРёРЅРµРЅРёРµ СЂРµР·СѓР»СЊС‚Р°С‚РѕРІ...");
+        if cancel_flag.load(Ordering::SeqCst) { return Err("Отменено".to_string()); }
+        emit_status(&app, "Финальная сборка отчета...", 80);
+        log::info!("-> Финальная сборка и объединение результатов...");
         
-        let combined = chunk_summaries.join("\n\n=== РЎР»РµРґСѓСЋС‰Р°СЏ С‡Р°СЃС‚СЊ ===\n\n");
-        let user_final = format!("РќРђР—Р’РђРќРР• Р’РР”Р•Рћ: {}\nР’РҐРћР”РќР«Р• Р”РђРќРќР«Р• (Р§РµСЂРЅРѕРІРёРєРё):\n{}", video_title, combined);
+        let combined = chunk_summaries.join("\n\n=== Следующая часть ===\n\n");
+        let user_final = format!("НАЗВАНИЕ ВИДЕО: {}\nВХОДНЫЕ ДАННЫЕ (Черновики):\n{}", video_title, combined);
         
         let app_clone = app.clone();
         final_result = engine.generate(&sys_final, &user_final, 3000, temperature, cancel_flag, move |local_p, msg| {
             let global_p = 80.0 + (local_p as f64 / 100.0 * 15.0);
-            emit_status(&app_clone, &format!("[Р¤РёРЅР°Р»] {}", msg), global_p as u8);
+            emit_status(&app_clone, &format!("[Финал] {}", msg), global_p as u8);
         })?;
     }
 
@@ -450,8 +450,8 @@ pub fn run_smart_summary(
     let clean_result = re_think.replace_all(&final_result, "").trim().to_string();
 
     let elapsed = start_time.elapsed();
-    log::info!("вњ… Р“РѕС‚РѕРІРѕ! РћР±С‰РµРµ РІСЂРµРјСЏ: {:.1} СЃРµРє.", elapsed.as_secs_f32());
-    emit_status(&app, "Р“РѕС‚РѕРІРѕ!", 100);
+    log::info!("✅ Готово! Общее время: {:.1} сек.", elapsed.as_secs_f32());
+    emit_status(&app, "Готово!", 100);
     
     Ok(clean_result)
 }
