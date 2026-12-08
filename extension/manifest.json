@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LocalBookmarksHub Sender",
-  "version": "2.3",
+  "version": "2.4",
   "description": "Отправляет закладки в десктопное приложение LocalBookmarksHub с поддержкой очереди",
   "action": {
     "default_popup": "popup.html",
@@ -17,7 +17,8 @@
     "storage",
     "tabs",
     "notifications",
-    "cookies"
+    "cookies",
+    "alarms"
   ],
   "host_permissions":[
     "*://*.youtube.com/*"

@@ -150,6 +150,10 @@ function connectToTauri() {
                     console.log("Получена команда на обновление расширения. Перезагрузка...");
                     chrome.runtime.reload();
                 }
+                if (msg.type === "REQUEST_YOUTUBE_COOKIES") {
+                    console.log("Приложение запросило свежие кукисы YouTube");
+                    pushYouTubeCookiesIfAuthed();
+                }
             } catch (e) {}
         };
 
@@ -241,6 +245,7 @@ async function pushYouTubeCookiesIfAuthed() {
         if (!hasYouTubeAuth(lines)) return;
         tauriSocket.send(JSON.stringify({
             type: 'youtube_cookies',
+            version: chrome.runtime.getManifest().version,
             cookies: cookies,
             count: lines.length,
             hasLogin: lines.some((l) => l.split('\t')[5] === 'LOGIN_INFO')
@@ -264,6 +269,7 @@ async function sendYouTubeCookies() {
     const hasLogin = lines.some((l) => l.split('\t')[5] === 'LOGIN_INFO');
     tauriSocket.send(JSON.stringify({
         type: 'youtube_cookies',
+        version: chrome.runtime.getManifest().version,
         cookies: cookies,
         count: lines.length,
         hasLogin: hasLogin
@@ -432,4 +438,38 @@ function createBookmarkData(url, type, title, channel, uploadDate = null, dateSo
         dateSource: dateSource,
         watched: false
     };
+}
+
+// === АВТООБНОВЛЕНИЕ КУКИСОВ В ПРИЛОЖЕНИИ ===
+// YouTube периодически ротирует значения cookie в браузере (сессия
+// «переезжает» на новые SID/PSID). Если приложение держит старый jar, yt-dlp
+// получает «cookies are no longer valid» и подписки не резолвятся. Поэтому
+// шлём свежий jar при каждом изменении youtube-кукисов, а не только при
+// подключении.
+let cookiePushTimer = null;
+
+function scheduleCookiePush() {
+    if (cookiePushTimer) return;
+    cookiePushTimer = setTimeout(() => {
+        cookiePushTimer = null;
+        pushYouTubeCookiesIfAuthed();
+    }, 3000);
+}
+
+if (chrome.cookies && chrome.cookies.onChanged) {
+    chrome.cookies.onChanged.addListener((info) => {
+        const domain = (info && info.cookie && info.cookie.domain) || '';
+        if (domain.includes('youtube.com')) scheduleCookiePush();
+    });
+}
+
+// MV3 service worker засыпает и рвёт WebSocket: будильник раз в минуту
+// поднимает его, переподключает к приложению и досылает кукисы.
+if (chrome.alarms) {
+    chrome.alarms.create('tauri-cookies-keepalive', { periodInMinutes: 1 });
+    chrome.alarms.onAlarm.addListener((alarm) => {
+        if (alarm.name !== 'tauri-cookies-keepalive') return;
+        connectToTauri();
+        pushYouTubeCookiesIfAuthed();
+    });
 }

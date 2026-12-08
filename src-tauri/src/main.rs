@@ -7,13 +7,14 @@ mod downloader;
 mod llamacpp_installer;
 mod db_file;
 
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message;
 use std::path::Path;
 use std::fs;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 #[cfg(windows)]
@@ -21,6 +22,84 @@ use std::os::windows::process::CommandExt;
 
 pub struct AppState {
     pub cancel_flag: Arc<AtomicBool>,
+}
+
+/// Канал в активное WebSocket-подключение расширения. Позволяет приложению
+/// самому попросить свежие кукисы, не дожидаясь, пока service worker проснётся.
+static EXTENSION_TX: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Message>>> =
+    std::sync::Mutex::new(None);
+
+/// Поколение импортов кукисов: request_youtube_cookies ждёт его изменения.
+static COOKIE_IMPORT_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Команду UPDATE_EXTENSION отправляем не больше раза за запуск приложения.
+static EXT_RELOAD_SENT: AtomicBool = AtomicBool::new(false);
+
+/// Попросить расширение прислать свежие кукисы YouTube и дождаться записи.
+///
+/// YouTube ротирует cookie-значения в браузере, поэтому сохранённый jar
+/// протухает даже с живым LOGIN_INFO. Перед загрузкой подписок UI вызывает
+/// эту команду; если расширение не подключено — быстрый отказ, и плагин
+/// работает с тем, что есть.
+#[tauri::command]
+async fn request_youtube_cookies() -> Result<bool, String> {
+    let tx = {
+        let guard = EXTENSION_TX
+            .lock()
+            .map_err(|_| "Состояние подключения расширения повреждено".to_string())?;
+        guard.clone().ok_or_else(|| {
+            "Расширение LocalBookmarksHub Sender не подключено — открой браузер.".to_string()
+        })?
+    };
+    let before = COOKIE_IMPORT_GEN.load(Ordering::SeqCst);
+    tx.send(Message::Text(
+        serde_json::json!({ "type": "REQUEST_YOUTUBE_COOKIES" }).to_string(),
+    ))
+    .map_err(|e| format!("Не удалось отправить запрос расширению: {e}"))?;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if COOKIE_IMPORT_GEN.load(Ordering::SeqCst) != before {
+            return Ok(true);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    Err("Расширение не прислало кукисы за 5 секунд. Нажми «Забрать кукисы YouTube» в расширении.".to_string())
+}
+
+/// Если установленное расширение старее файлов, которые приложение копирует в
+/// app_data/extension при старте, просим его перезагрузиться: новый service
+/// worker сам переподключится и пришлёт актуальные кукисы.
+fn maybe_reload_extension(app: &AppHandle, ext_version: &str) {
+    if EXT_RELOAD_SENT.load(Ordering::SeqCst) {
+        return;
+    }
+    let expected = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("extension").join("manifest.json"))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|v| v["version"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    if expected.is_empty() || ext_version == expected {
+        return;
+    }
+    if EXT_RELOAD_SENT.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(guard) = EXTENSION_TX.lock() {
+        if let Some(tx) = guard.as_ref() {
+            let payload = serde_json::json!({ "type": "UPDATE_EXTENSION" }).to_string();
+            let _ = tx.send(Message::Text(payload));
+            log::info!(
+                "Расширение {} устарело (ожидается {}): отправлена команда перезагрузки",
+                if ext_version.is_empty() { "без версии" } else { ext_version },
+                expected
+            );
+        }
+    }
 }
 
 fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result<()> {
@@ -124,7 +203,8 @@ fn main() {
             db_file::read_text_file,
             db_file::write_text_file,
             db_file::get_last_db_path,
-            db_file::set_last_db_path
+            db_file::set_last_db_path,
+            request_youtube_cookies
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -153,14 +233,27 @@ fn main() {
                         let app_handle_clone = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             if let Ok(mut ws_stream) = tokio_tungstenite::accept_async(stream).await {
-                                while let Some(msg) = ws_stream.next().await {
-                                    if let Ok(msg) = msg {
-                                        if msg.is_text() {
-                                            let text = msg.to_text().unwrap();
-                                            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) {
+                                // Держим канал в это подключение: приложение может
+                                // само попросить свежие кукисы (request_youtube_cookies).
+                                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+                                if let Ok(mut guard) = EXTENSION_TX.lock() {
+                                    *guard = Some(tx.clone());
+                                }
+                                loop {
+                                    tokio::select! {
+                                        incoming = ws_stream.next() => {
+                                            let msg = match incoming {
+                                                Some(Ok(m)) => m,
+                                                _ => break,
+                                            };
+                                            if !msg.is_text() {
+                                                continue;
+                                            }
+                                            let text = msg.to_text().unwrap_or("").to_string();
+                                            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
                                                 if parsed["type"] == "youtube_playlist" {
                                                     let app_handle_playlist = app_handle_clone.clone();
-                                                    let text_clone = text.to_string();
+                                                    let text_clone = text.clone();
                                                     tauri::async_runtime::spawn(async move {
                                                         handle_playlist_export(app_handle_playlist, text_clone).await;
                                                     });
@@ -171,6 +264,10 @@ fn main() {
                                                     // (chrome.cookies, браузер может быть открыт).
                                                     // Пишем в штатный ytdlp_cookies.txt плагина.
                                                     let cookies = parsed["cookies"]
+                                                        .as_str()
+                                                        .unwrap_or("")
+                                                        .to_string();
+                                                    let ext_version = parsed["version"]
                                                         .as_str()
                                                         .unwrap_or("")
                                                         .to_string();
@@ -193,6 +290,11 @@ fn main() {
                                                                         "login_info": has_login
                                                                     }),
                                                                 );
+                                                                COOKIE_IMPORT_GEN.fetch_add(1, Ordering::SeqCst);
+                                                                maybe_reload_extension(
+                                                                    &app_handle_cookies,
+                                                                    &ext_version,
+                                                                );
                                                             }
                                                             Err(e) => {
                                                                 log::error!(
@@ -209,6 +311,25 @@ fn main() {
                                                 log::error!("Не удалось отправить закладку в UI: {}", e);
                                             }
                                         }
+                                        outgoing = rx.recv() => {
+                                            match outgoing {
+                                                Some(out) => {
+                                                    if ws_stream.send(out).await.is_err() {
+                                                        break;
+                                                    }
+                                                }
+                                                None => break,
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Ok(mut guard) = EXTENSION_TX.lock() {
+                                    let still_current = guard
+                                        .as_ref()
+                                        .map(|current| current.same_channel(&tx))
+                                        .unwrap_or(false);
+                                    if still_current {
+                                        *guard = None;
                                     }
                                 }
                             }
