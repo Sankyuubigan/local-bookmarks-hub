@@ -122,7 +122,9 @@ fn main() {
             install_engine,
             get_engine_status,
             db_file::read_text_file,
-            db_file::write_text_file
+            db_file::write_text_file,
+            db_file::get_last_db_path,
+            db_file::set_last_db_path
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -161,6 +163,44 @@ fn main() {
                                                     let text_clone = text.to_string();
                                                     tauri::async_runtime::spawn(async move {
                                                         handle_playlist_export(app_handle_playlist, text_clone).await;
+                                                    });
+                                                    continue;
+                                                }
+                                                if parsed["type"] == "youtube_cookies" {
+                                                    // Наше расширение прислало Netscape-кукисы
+                                                    // (chrome.cookies, браузер может быть открыт).
+                                                    // Пишем в штатный ytdlp_cookies.txt плагина.
+                                                    let cookies = parsed["cookies"]
+                                                        .as_str()
+                                                        .unwrap_or("")
+                                                        .to_string();
+                                                    let app_handle_cookies = app_handle_clone.clone();
+                                                    tauri::async_runtime::spawn(async move {
+                                                        match plugin_ytdlp_wrapper::browser_cookies::save_netscape_content(
+                                                            &app_handle_cookies,
+                                                            &cookies,
+                                                        ) {
+                                                            Ok((count, has_login)) => {
+                                                                log::info!(
+                                                                    "Кукисы из расширения: {} шт. (LOGIN_INFO: {})",
+                                                                    count,
+                                                                    has_login
+                                                                );
+                                                                let _ = app_handle_cookies.emit(
+                                                                    "ytdlp-cookies-imported",
+                                                                    serde_json::json!({
+                                                                        "count": count,
+                                                                        "login_info": has_login
+                                                                    }),
+                                                                );
+                                                            }
+                                                            Err(e) => {
+                                                                log::error!(
+                                                                    "Кукисы из расширения не сохранены: {}",
+                                                                    e
+                                                                );
+                                                            }
+                                                        }
                                                     });
                                                     continue;
                                                 }

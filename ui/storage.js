@@ -4,6 +4,18 @@ async function loadData() {
     systemLog('info', 'Запуск приложения. Проверка базы данных...');
 
     if (isTauri) {
+        if (!currentFilePath) {
+            try {
+                const saved = await getLastDbPath();
+                if (saved) {
+                    currentFilePath = saved;
+                    localStorage.setItem('bookmarks_file_path', saved);
+                    systemLog('info', `Путь к БД восстановлен из файла: ${saved}`);
+                }
+            } catch (e) {
+                systemLog('warn', `Не удалось прочитать сохранённый путь к БД: ${e.message || e}`);
+            }
+        }
         if (currentFilePath) {
             try {
                 const text = await readTextFile(currentFilePath);

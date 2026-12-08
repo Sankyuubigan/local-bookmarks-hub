@@ -9,6 +9,7 @@ function setupEventListeners() {
             if (selected) {
                 currentFilePath = selected;
                 localStorage.setItem('bookmarks_file_path', currentFilePath);
+                setLastDbPath(currentFilePath).catch((e) => systemLog('warn', `Путь к БД не сохранён в файл: ${e.message || e}`));
                 systemLog('info', `Файл БД выбран: ${currentFilePath}`);
                 await loadData();
             } else {
@@ -26,6 +27,7 @@ function setupEventListeners() {
             if (selected) {
                 currentFilePath = selected;
                 localStorage.setItem('bookmarks_file_path', currentFilePath);
+                setLastDbPath(currentFilePath).catch((e) => systemLog('warn', `Путь к БД не сохранён в файл: ${e.message || e}`));
                 db =[
                     { id: 'root', type: 'folder', title: 'Главная', children: [] },
                     { id: 'inbox', type: 'folder', title: '📥 Входящие', children:[] }

@@ -155,6 +155,39 @@
             border-top: 1px solid #333;
         }
 
+        .cookies-block {
+            padding: 10px 0 12px;
+            border-top: 1px solid #333;
+            margin-bottom: 2px;
+        }
+
+        .cookies-btn {
+            width: 100%;
+            padding: 9px 12px;
+            background: #43a047;
+            border: none;
+            border-radius: 6px;
+            color: #fff;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .cookies-btn:hover { background: #4caf50; }
+        .cookies-btn:disabled { opacity: .6; cursor: default; }
+
+        .cookies-status {
+            margin-top: 6px;
+            font-size: 11px;
+            line-height: 1.4;
+            color: #999;
+        }
+
+        .cookies-status.ok { color: #4caf50; }
+        .cookies-status.warn { color: #ff9800; }
+        .cookies-status.err { color: #e53935; }
+
         .clear-btn {
             width: 100%;
             padding: 10px 16px;
@@ -203,6 +236,11 @@
 
     <div class="queue-container" id="queue-list">
         <div class="queue-empty" id="empty-message">Очередь пуста</div>
+    </div>
+
+    <div class="cookies-block">
+        <button class="cookies-btn" id="grab-cookies-btn">Забрать кукисы YouTube</button>
+        <div class="cookies-status" id="cookies-status"></div>
     </div>
 
     <div class="footer">

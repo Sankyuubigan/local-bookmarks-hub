@@ -6,7 +6,50 @@
 //! запись только в каталоги приложения, а БД живёт по произвольному пути,
 //! выбранному пользователем.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager};
+
+/// Последний выбранный путь к БД хранится в данных приложения, а НЕ только в
+/// localStorage WebView2: профиль WebView2 может смениться (dev/release,
+/// пересоздание профиля), и тогда путь терялся. Файл — стабильный SSOT.
+const LAST_DB_FILE: &str = "last_db_path.txt";
+
+fn last_db_file(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join(LAST_DB_FILE))
+        .map_err(|e| format!("Не удалось получить каталог данных приложения: {e}"))
+}
+
+#[tauri::command]
+pub fn get_last_db_path(app: AppHandle) -> Option<String> {
+    let path = last_db_file(&app).ok()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+#[tauri::command]
+pub fn set_last_db_path(app: AppHandle, path: String) -> Result<(), String> {
+    let file = last_db_file(&app)?;
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            format!(
+                "Не удалось создать каталог '{}': {}",
+                parent.display(),
+                e
+            )
+        })?;
+    }
+    std::fs::write(&file, path.trim()).map_err(|e| {
+        log::error!("Не удалось сохранить путь к БД '{}': {}", file.display(), e);
+        format!("Не удалось сохранить путь к БД: {e}")
+    })
+}
 
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, String> {

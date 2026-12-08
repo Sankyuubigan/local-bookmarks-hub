@@ -45,6 +45,15 @@ function writeTextFile(path, contents) {
     return tauriInvoke('write_text_file', { path: path, contents: contents });
 }
 
+// Стабильное хранение последнего пути к БД (не только localStorage WebView2).
+function getLastDbPath() {
+    return tauriInvoke('get_last_db_path');
+}
+
+function setLastDbPath(path) {
+    return tauriInvoke('set_last_db_path', { path: path });
+}
+
 // --- Диалоги (tauri-plugin-dialog, api-iife.js) ---
 function open(opts) {
     return tauriGlobal.dialog.open(opts);

@@ -5,6 +5,8 @@ const countBadge = document.getElementById('count-badge');
 const queueList = document.getElementById('queue-list');
 const emptyMessage = document.getElementById('empty-message');
 const clearBtn = document.getElementById('clear-btn');
+const grabCookiesBtn = document.getElementById('grab-cookies-btn');
+const cookiesStatus = document.getElementById('cookies-status');
 
 // Получить очередь из хранилища
 function getQueue() {
@@ -171,6 +173,31 @@ clearBtn.addEventListener('click', async () => {
         await saveQueue([]);
         renderQueue();
     }
+});
+
+// Отправить кукисы YouTube в приложение (браузер можно не закрывать)
+grabCookiesBtn.addEventListener('click', () => {
+    grabCookiesBtn.disabled = true;
+    cookiesStatus.className = 'cookies-status';
+    cookiesStatus.textContent = 'Собираю кукисы YouTube…';
+    chrome.runtime.sendMessage({ type: 'GRAB_YOUTUBE_COOKIES' }, (res) => {
+        grabCookiesBtn.disabled = false;
+        if (chrome.runtime.lastError) {
+            cookiesStatus.className = 'cookies-status err';
+            cookiesStatus.textContent = `Ошибка: ${chrome.runtime.lastError.message}`;
+            return;
+        }
+        if (!res || !res.ok) {
+            cookiesStatus.className = 'cookies-status err';
+            cookiesStatus.textContent = (res && res.error) || 'Не удалось отправить кукисы';
+            return;
+        }
+        cookiesStatus.textContent = `Отправлено ${res.count} кукисов. ` +
+            (res.hasLogin
+                ? 'Вход в YouTube подтверждён (LOGIN_INFO есть).'
+                : 'LOGIN_INFO нет — войди в youtube.com и повтори.');
+        cookiesStatus.className = 'cookies-status ' + (res.hasLogin ? 'ok' : 'warn');
+    });
 });
 
 // Инициализация при загрузке

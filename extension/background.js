@@ -197,6 +197,27 @@ async function getYouTubeCookies() {
     });
 }
 
+// Собрать кукисы YouTube и отправить в приложение. Работает при открытом
+// браузере: chrome.cookies читает сессию через API, база на диске не нужна.
+async function sendYouTubeCookies() {
+    if (!tauriSocket || tauriSocket.readyState !== WebSocket.OPEN) {
+        return { ok: false, error: 'Нет соединения с LocalBookmarksHub. Запусти приложение.' };
+    }
+    const cookies = await getYouTubeCookies();
+    const lines = cookies.split('\n').filter((l) => l && !l.startsWith('#'));
+    if (lines.length === 0) {
+        return { ok: false, error: 'Кукисы youtube.com не найдены. Открой youtube.com и войди в аккаунт.' };
+    }
+    const hasLogin = lines.some((l) => l.split('\t')[5] === 'LOGIN_INFO');
+    tauriSocket.send(JSON.stringify({
+        type: 'youtube_cookies',
+        cookies: cookies,
+        count: lines.length,
+        hasLogin: hasLogin
+    }));
+    return { ok: true, count: lines.length, hasLogin: hasLogin };
+}
+
 async function getUploadDateFromYouTubeAPI(videoId) {
     const API_KEY = 'AIzaSyB0_DOI16taq4-cMEf5oJ9E81loxwDDZ40';
     if (!API_KEY || API_KEY === 'ВАШ_API_КЛЮЧ_ЗДЕСЬ') return null;
@@ -271,9 +292,15 @@ function showNotification(title, message, isSuccess = true) {
 
 // === ОБРАБОТЧИКИ СООБЩЕНИЙ И КОНТЕКСТНОГО МЕНЮ ===
 
-chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === "SET_CONTEXT_DATA") lastContextData = msg.data;
-    else if (msg.type === "CLEAR_CONTEXT_DATA") lastContextData = null;
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === "SET_CONTEXT_DATA") { lastContextData = msg.data; return; }
+    if (msg.type === "CLEAR_CONTEXT_DATA") { lastContextData = null; return; }
+    if (msg.type === "GRAB_YOUTUBE_COOKIES") {
+        sendYouTubeCookies()
+            .then(sendResponse)
+            .catch((e) => sendResponse({ ok: false, error: String(e) }));
+        return true; // асинхронный ответ popup
+    }
 });
 
 chrome.runtime.onInstalled.addListener(() => {

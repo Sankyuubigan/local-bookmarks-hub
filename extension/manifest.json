@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LocalBookmarksHub Sender",
-  "version": "2.1",
+  "version": "2.2",
   "description": "Отправляет закладки в десктопное приложение LocalBookmarksHub с поддержкой очереди",
   "action": {
     "default_popup": "popup.html",
