@@ -138,6 +138,9 @@ function connectToTauri() {
             console.log('Подключено к Tauri');
             // Автоматически отправляем очередь при подключении
             flushQueue();
+            // Если в браузере есть вход в YouTube — сразу обновляем кукисы в
+            // приложении, чтобы подписки работали без ручной кнопки.
+            pushYouTubeCookiesIfAuthed();
         };
 
         tauriSocket.onmessage = (event) => {
@@ -199,8 +202,58 @@ async function getYouTubeCookies() {
 
 // Собрать кукисы YouTube и отправить в приложение. Работает при открытом
 // браузере: chrome.cookies читает сессию через API, база на диске не нужна.
+// Дождаться WebSocket до Tauri: service worker может только что проснуться,
+// и сокет ещё в состоянии CONNECTING.
+function waitForTauri(timeoutMs = 4000) {
+    return new Promise((resolve) => {
+        if (tauriSocket && tauriSocket.readyState === WebSocket.OPEN) {
+            resolve(true);
+            return;
+        }
+        connectToTauri();
+        const started = Date.now();
+        const timer = setInterval(() => {
+            if (tauriSocket && tauriSocket.readyState === WebSocket.OPEN) {
+                clearInterval(timer);
+                resolve(true);
+            } else if (Date.now() - started > timeoutMs) {
+                clearInterval(timer);
+                resolve(false);
+            }
+        }, 100);
+    });
+}
+
+// Кукисы, которые означают реальный вход в аккаунт (аноним их не имеет).
+function hasYouTubeAuth(lines) {
+    return lines.some((l) => {
+        const name = l.split('\t')[5];
+        return name === 'SID' || name === 'LOGIN_INFO' || name === '__Secure-3PSID';
+    });
+}
+
+// Тихая отправка при подключении: только если пользователь авторизован.
+async function pushYouTubeCookiesIfAuthed() {
+    try {
+        if (!tauriSocket || tauriSocket.readyState !== WebSocket.OPEN) return;
+        const cookies = await getYouTubeCookies();
+        const lines = cookies.split('\n').filter((l) => l && !l.startsWith('#'));
+        if (!hasYouTubeAuth(lines)) return;
+        tauriSocket.send(JSON.stringify({
+            type: 'youtube_cookies',
+            cookies: cookies,
+            count: lines.length,
+            hasLogin: lines.some((l) => l.split('\t')[5] === 'LOGIN_INFO')
+        }));
+        console.log('Кукисы YouTube отправлены автоматически:', lines.length);
+    } catch (e) {
+        console.error('Автоотправка кукисов YouTube:', e);
+    }
+}
+
 async function sendYouTubeCookies() {
-    if (!tauriSocket || tauriSocket.readyState !== WebSocket.OPEN) {
+    const connected = await waitForTauri();
+    if (!connected) {
         return { ok: false, error: 'Нет соединения с LocalBookmarksHub. Запусти приложение.' };
     }
     const cookies = await getYouTubeCookies();
