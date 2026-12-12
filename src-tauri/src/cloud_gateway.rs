@@ -25,9 +25,14 @@ pub async fn ensure_started(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Список моделей для выпадающего списка хоста: сначала пользовательские комбо,
-/// затем per-provider `provider/model` — всё из `get_combos` плагина
-/// (один построитель списка с сервером шлюза; сервер для списка не поднимается).
+/// Список моделей для выпадающего списка хоста: имена комбо шлюза в порядке
+/// `get_combos` плагина (сначала пользовательские связки, затем per-provider
+/// `provider/model`). В список идёт именно `name` комбо — то, что принимает
+/// поле `model` запроса шлюза; `models[]` — участники связки (для per-provider
+/// там голый id без префикса провайдера), подставлять их вместо имени нельзя:
+/// пользовательская связка теряла своё имя, а per-provider комбо получали
+/// невалидный id. Эталон — King Orch `renderCloudRouterOptions`.
+/// Сервер для списка не поднимается: плагин читает конфиг с диска.
 pub async fn list_models(app: &AppHandle) -> Result<Vec<String>, String> {
     let combos = plugin_cloud_routers::commands::get_combos(app.clone(), ROUTER.to_string())
         .await
@@ -37,16 +42,8 @@ pub async fn list_models(app: &AppHandle) -> Result<Vec<String>, String> {
         if !c.is_llm() {
             continue;
         }
-        if c.models.is_empty() {
-            if !c.name.is_empty() && !out.contains(&c.name) {
-                out.push(c.name.clone());
-            }
-        } else {
-            for m in &c.models {
-                if !out.contains(m) {
-                    out.push(m.clone());
-                }
-            }
+        if !c.name.is_empty() && !out.contains(&c.name) {
+            out.push(c.name.clone());
         }
     }
     Ok(out)
