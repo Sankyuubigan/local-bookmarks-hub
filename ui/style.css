@@ -108,6 +108,19 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
   --logs-btn-bg: #333333;
   --logs-area-bg: #000000;
   --logs-area-text: #d4d4d4;
+  /* Токены Web Components плагинов (llama-engine/about-updates/cloud-routers):
+     бандлы читают var(--session-hover, #eee) и т.п. с фолбэками СВЕТЛОЙ темы —
+     без хостовых значений обычные кнопки панелей в нашем тёмном интерфейсе
+     рисовались светло-серыми со светло-серым текстом (белый на белом).
+     Значения — тёмная тема хоста, контракт как в King Orch styles.css. */
+  --session-hover: #2a2a2a;
+  --bg-elevated: #1c1c1c;
+  --primary: #3ea6ff;
+  --accent: #3ea6ff;
+  --success: #4caf50;
+  --warning: #e3b341;
+  --danger: #ff5555;
+  --muted: var(--text-muted);
 }
 
 .modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); display: flex; justify-content: center; align-items: center; z-index: 10000; }
