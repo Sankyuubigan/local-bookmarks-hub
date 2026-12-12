@@ -290,44 +290,87 @@ function renderTriageTable(filteredEntries) {
     host.innerHTML = html;
 }
 
+// Острова карты: union(реестр пользовательских ∪ группы из записей ∪ «Общее»).
+// Корзина рендерится отдельно справа и всегда (даже пустая); из сетки исключена.
+function getMapClusterNames(filteredEntries) {
+    const names = [];
+    const seen = new Set();
+    const push = (name) => {
+        if (name === TRIAGE_TRASH_NAME || seen.has(name)) return;
+        seen.add(name);
+        names.push(name);
+    };
+    for (const n of triageUserClusters) push(n);
+    for (const e of filteredEntries) push((e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER);
+    if (!seen.has(TRIAGE_DEFAULT_CLUSTER)) push(TRIAGE_DEFAULT_CLUSTER);
+    return names;
+}
+
+function renderMapCardHtml(entry) {
+    const thumb = getThumbSrc(entry);
+    const fav = getFaviconUrl(entry);
+    const st = entry.user?.status || 'pending';
+    const imgHtml = thumb
+        ? `<img src="${escapeHtml(thumb)}" alt="" draggable="false">`
+        : (fav ? `<img src="${escapeHtml(fav)}" style="width:20px;height:20px;object-fit:contain;" alt="" draggable="false">` : '🔗');
+    return `
+    <div class="map-card js-open-tab" draggable="true" data-id="${escapeHtml(entry.id)}" data-url="${escapeHtml(entry.url)}" title="${escapeHtml(entry.ai?.summary || entry.title)}">
+        <div class="map-card-thumb">${imgHtml}</div>
+        <div class="map-card-info">
+            <div class="map-card-title">${escapeHtml(entry.title || entry.url)}</div>
+            <div class="map-card-sub">${escapeHtml(entry.domain)} · ${escapeHtml(STATUS_LABELS[st] || st)}</div>
+        </div>
+        <span class="kind-badge kind-${escapeHtml(entry.ai?.kind || 'article')}">${escapeHtml(KIND_LABELS[entry.ai?.kind || 'article'] || '')}</span>
+    </div>`;
+}
+
 function renderTriageClusterMap(filteredEntries) {
     const host = document.getElementById('triage-content-host');
     if (!host) return;
-    if (filteredEntries.length === 0) {
+    if (triageEntries.length === 0) {
         renderTriageTable(filteredEntries);
         return;
     }
 
-    const clusters = groupEntriesByCluster(filteredEntries);
-    const islandsHtml = clusters.map(([clusterName, items]) => {
-        const cardsHtml = items.map((entry) => {
-            const thumb = getThumbSrc(entry);
-            const fav = getFaviconUrl(entry);
-            const st = entry.user?.status || 'pending';
-            const imgHtml = thumb
-                ? `<img src="${escapeHtml(thumb)}" alt="">`
-                : (fav ? `<img src="${escapeHtml(fav)}" style="width:20px;height:20px;object-fit:contain;" alt="">` : '🔗');
+    const byCluster = groupEntriesByCluster(filteredEntries);
+    const itemsOf = new Map(byCluster);
+    const trashItems = itemsOf.get(TRIAGE_TRASH_NAME) || [];
 
-            return `
-            <div class="map-card js-open-tab" data-url="${escapeHtml(entry.url)}" title="${escapeHtml(entry.ai?.summary || entry.title)}">
-                <div class="map-card-thumb">${imgHtml}</div>
-                <div class="map-card-info">
-                    <div class="map-card-title">${escapeHtml(entry.title || entry.url)}</div>
-                    <div class="map-card-sub">${escapeHtml(entry.domain)} · ${escapeHtml(STATUS_LABELS[st] || st)}</div>
-                </div>
-                <span class="kind-badge kind-${escapeHtml(entry.ai?.kind || 'article')}">${escapeHtml(KIND_LABELS[entry.ai?.kind || 'article'] || '')}</span>
-            </div>`;
-        }).join('');
-
+    const islandsHtml = getMapClusterNames(filteredEntries).map((clusterName) => {
+        const items = itemsOf.get(clusterName) || [];
+        const cardsHtml = items.length > 0
+            ? items.map(renderMapCardHtml).join('')
+            : `<div class="map-island-empty">Перетащите сюда закладки</div>`;
+        const delBtn = (clusterName === TRIAGE_TRASH_NAME || clusterName === TRIAGE_DEFAULT_CLUSTER)
+            ? ''
+            : `<button class="cluster-mini-btn js-delete-cluster" data-cluster="${escapeHtml(clusterName)}" title="Удалить кластер (записи — в корзину)">✕</button>`;
         return `
-        <div class="map-island">
+        <div class="map-island js-drop-target" data-cluster="${escapeHtml(clusterName)}">
             <div class="map-island-header">
                 <span>${escapeHtml(clusterName)}</span>
                 <span class="cluster-badge">${items.length}</span>
+                ${delBtn}
             </div>
             ${cardsHtml}
         </div>`;
     }).join('');
 
-    host.innerHTML = `<div class="triage-map-grid">${islandsHtml}</div>`;
+    const trashCardsHtml = trashItems.length > 0
+        ? trashItems.map(renderMapCardHtml).join('')
+        : `<div class="map-island-empty">Пусто — перетаскивайте сюда ненужное</div>`;
+    const trashHtml = `
+    <aside class="map-trash js-drop-target" data-cluster="${escapeHtml(TRIAGE_TRASH_NAME)}">
+        <div class="map-trash-header">
+            <span>🗑 Корзина</span>
+            <span class="cluster-badge">${trashItems.length}</span>
+            <button class="cluster-mini-btn js-clear-trash" ${trashItems.length === 0 ? 'disabled' : ''} title="Удалить все записи корзины безвозвратно">Очистить</button>
+        </div>
+        ${trashCardsHtml}
+    </aside>`;
+
+    host.innerHTML = `
+    <div class="triage-map-layout">
+        <div class="triage-map-grid">${islandsHtml}</div>
+        ${trashHtml}
+    </div>`;
 }
