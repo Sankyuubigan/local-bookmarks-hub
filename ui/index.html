@@ -102,25 +102,15 @@
         <div style="padding: 20px 40px; background: #151515; border-bottom: 1px solid #383838;">
             <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 15px;">🧠 Настройки AI Саммари</h3>
 
-            <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center;">
-                <label style="color: #ccc; font-size: 14px; min-width: 150px;">Активная локальная модель:</label>
+            <!-- Единый список моделей (как в King Orch): локальные .gguf +
+                 optgroup «Облачные роутеры» шлюза; значение облачной опции =
+                 gateway:<combo>. Тип выбора определяет префикс значения. -->
+            <div style="display: flex; gap: 10px; margin-bottom: 15px; align-items: center;">
+                <label style="color: #ccc; font-size: 14px; min-width: 150px;">Модель:</label>
                 <select id="ai-model-select" style="padding: 8px; border-radius: 4px; background: #222; color: #fff; border: 1px solid #444; flex: 1;">
                     <option value="">Модель не выбрана (добавь её в панели ниже)</option>
                 </select>
-            </div>
-            <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center;">
-                <label style="color: #ccc; font-size: 14px; min-width: 150px;">Движок саммари:</label>
-                <select id="ai-engine-select" style="padding: 8px; border-radius: 4px; background: #222; color: #fff; border: 1px solid #444; flex: 1;">
-                    <option value="local">Локальная .gguf модель (llama-server на ПК)</option>
-                    <option value="gateway">Единый шлюз cloud-routers (облако)</option>
-                </select>
-            </div>
-            <div style="display: flex; gap: 10px; margin-bottom: 15px; align-items: center;">
-                <label style="color: #ccc; font-size: 14px; min-width: 150px;">Модель шлюза (облако):</label>
-                <select id="ai-gateway-model-select" style="padding: 8px; border-radius: 4px; background: #222; color: #fff; border: 1px solid #444; flex: 1;">
-                    <option value="">— список моделей шлюза пуст / шлюз не настроен —</option>
-                </select>
-                <button class="btn" id="btn-refresh-gateway-models" style="width: auto; margin: 0; background: #444;">↻</button>
+                <button class="btn" id="btn-refresh-models" title="Обновить список моделей (локальные и шлюза)" style="width: auto; margin: 0; background: #444;">↻</button>
             </div>
 
             <div style="display: flex; gap: 20px; align-items: center; margin-bottom: 15px;">
@@ -260,17 +250,17 @@
         <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px; font-size:13px;">
             <label>Движок:
                 <select id="triage-ai-mode" class="triage-inline-select" style="margin-top:5px;">
-                    <option value="local_gguf">Локальная .gguf модель (из Настроек)</option>
-                    <option value="cloud_gateway">Единый шлюз cloud-routers (облако)</option>
+                    <option value="local_gguf">Модель из списка ниже (локальная или облачная)</option>
                     <option value="openai_api">OpenAI-совместимый API (OpenAI / OpenRouter / Ollama)</option>
                 </select>
             </label>
-            <div id="triage-ai-local-hint" style="padding:8px 10px; background:#151515; border:1px solid #333; border-radius:4px; color:#aaa; font-size:12px;"></div>
-            <div id="triage-ai-gateway-fields" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
-                <select id="triage-ai-gateway-model" class="triage-inline-select" style="margin-top:0;">
-                    <option value="">— список моделей шлюза пуст / шлюз не настроен —</option>
+            <!-- Единый список моделей: локальные .gguf + optgroup «Облачные
+                 роутеры» (gateway:<combo>), как в Настройках и в King Orch. -->
+            <div id="triage-ai-model-fields" style="display:flex; flex-direction:column; gap:8px;">
+                <select id="triage-ai-model-select" class="triage-inline-select" style="margin-top:0;">
+                    <option value="">— список моделей пуст —</option>
                 </select>
-                <div style="color:#aaa; font-size:12px;">Один запущенный шлюз на все приложения (King Orch и это); модели настраиваются в панели cloud-routers в Настройках.</div>
+                <div style="color:#aaa; font-size:12px;">Облачные модели — единый шлюз cloud-routers (один запущенный процесс на King Orch и это приложение); локальные не выбраны — добавь .gguf в панелях Настроек.</div>
             </div>
             <div id="triage-ai-api-fields" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
                 <input type="text" id="triage-api-url" placeholder="Base URL (например https://api.openai.com/v1 или http://127.0.0.1:11434/v1)" style="margin-bottom:0;">

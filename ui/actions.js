@@ -239,32 +239,25 @@ function setupEventListeners() {
         }
     });
 
-    // --- ВЫБОР МОДЕЛИ AI (плагины llama-engine / cloud-routers) ---
-    // Список локальных моделей ведёт плагин (getEngineConfig().models +
-    // событие llama:models-changed от его панелей); список моделей шлюза —
-    // хостовая команда list_gateway_models (__TAURI__ cloud-routers get_combos).
-    // Хост только хранит выбранное в ai_settings (modelPath / gatewayModel).
+    // --- ВЫБОР МОДЕЛИ AI (единый список, как в King Orch) ---
+    // Список локальных ведёт плагин (getEngineConfig().models +
+    // llama:models-changed), облачных — хост (list_gateway_models). Хост
+    // держит выбор одной строкой: путь .gguf или gateway:<combo>.
     document.getElementById('ai-model-select')?.addEventListener('change', (e) => {
-        aiSettings.modelPath = e.target.value;
+        applyModelChoice(aiSettings, e.target.value);
         saveAiSettings();
     });
 
-    document.getElementById('ai-engine-select')?.addEventListener('change', (e) => {
-        aiSettings.engine = e.target.value;
-        saveAiSettings();
-    });
-
-    document.getElementById('ai-gateway-model-select')?.addEventListener('change', (e) => {
-        aiSettings.gatewayModel = e.target.value;
-        saveAiSettings();
-    });
-
-    document.getElementById('btn-refresh-gateway-models')?.addEventListener('click', () => {
-        refreshGatewayModelsSelect();
+    document.getElementById('btn-refresh-models')?.addEventListener('click', () => {
+        refreshUnifiedModelSelect().catch((e) => {
+            systemLog('error', 'Не удалось обновить список моделей: ' + e);
+        });
     });
 
     document.addEventListener('llama:models-changed', () => {
-        refreshLocalModelsSelect();
+        refreshLocalCatalog().catch((e) => {
+            systemLog('error', 'Не удалось обновить список локальных моделей: ' + e);
+        });
     });
 
     document.getElementById('context-slider').addEventListener('input', (e) => {
@@ -488,69 +481,145 @@ async function deleteAnyItem(id) {
 
 // --- ФУНКЦИИ AI ---
 // Выбор модели — собственность хоста (плагин llama-engine ключа выбранной
-// модели не держит): список берём из getEngineConfig().models, панели
-// плагина шлют событие llama:models-changed при добавлении/удалении.
+// модели не держит). ЕДИНЫЙ список как в King Orch (model-options.ts):
+// локальные .gguf обычными option, облачные — optgroup «Облачные роутеры»
+// со значением gateway:<combo>; тип выбора определяет префикс значения.
+// Каталоги кэшируются модульно; llama:models-changed обновляет только
+// локальные (облачные — кнопкой ↻ или открытием селекта).
+const GATEWAY_PREFIX = 'gateway:';
+
+let localModelsCatalog = null;   // null = ещё не загружен
+let gatewayModelsCatalog = null;
+
+function isCloudChoice(v) {
+    return typeof v === 'string' && v.startsWith(GATEWAY_PREFIX);
+}
+
+/// Значение единого селекта → поля движка. Облачное: {engine:'gateway',
+/// gatewayModel:<combo>}; локальное: {engine:'local', modelPath:<path>}.
+function parseModelChoice(v) {
+    if (isCloudChoice(v)) {
+        return { engine: 'gateway', gatewayModel: v.slice(GATEWAY_PREFIX.length), modelPath: '' };
+    }
+    return { engine: 'local', modelPath: v || '', gatewayModel: '' };
+}
+
+function applyModelChoice(settings, v) {
+    const p = parseModelChoice(v);
+    settings.engine = p.engine;
+    settings.modelPath = p.modelPath;
+    settings.gatewayModel = p.gatewayModel;
+}
+
+/// Единое значение селекта из settings (миграция старых ключей:
+/// engine=gateway + gatewayModel → gateway:<model>).
+function modelChoiceValue(settings) {
+    if (!settings) return '';
+    if ((settings.engine || 'local') === 'gateway' && settings.gatewayModel) {
+        return GATEWAY_PREFIX + settings.gatewayModel;
+    }
+    return settings.modelPath || '';
+}
+
 function modelFileName(p) {
     return String(p || '').split(/[\\/]/).pop() || String(p || '');
 }
 
-function fillModelSelect(sel, models, current, emptyLabel, labelOf) {
-    sel.innerHTML = '';
-    if (!Array.isArray(models) || models.length === 0) {
-        sel.innerHTML = `<option value="">${emptyLabel}</option>`;
-        return '';
+async function refreshLocalCatalog() {
+    const api = window.__TAURI__?.['llama-engine'];
+    if (!api?.getEngineConfig) {
+        throw new Error('плагин llama-engine не загрузился (vendor/llama-engine.js)');
     }
-    for (const m of models) {
+    const cfg = await api.getEngineConfig();
+    localModelsCatalog = Array.isArray(cfg?.models) ? cfg.models : [];
+    // Перерисовать видимые единые селекты, не трогая выбор юзера.
+    fillUnifiedModelSelect(document.getElementById('ai-model-select'), modelChoiceValue(aiSettings));
+    fillUnifiedModelSelect(document.getElementById('triage-ai-model-select'), triageModelChoiceValue());
+}
+
+async function refreshUnifiedModelSelect() {
+    const sel = document.getElementById('ai-model-select');
+    try {
+        await refreshLocalCatalog();
+    } catch (e) {
+        systemLog('error', 'Не удалось получить список локальных моделей: ' + e);
+        if (sel) sel.innerHTML = '<option value="">Ошибка загрузки списка моделей</option>';
+    }
+    try {
+        gatewayModelsCatalog = await tauriInvoke('list_gateway_models');
+    } catch (e) {
+        systemLog('error', 'Не удалось получить список моделей шлюза: ' + e);
+        gatewayModelsCatalog = [];
+    }
+    fillUnifiedModelSelect(sel, modelChoiceValue(aiSettings));
+    fillUnifiedModelSelect(document.getElementById('triage-ai-model-select'), triageModelChoiceValue());
+}
+
+/// Рисует единый список в селект: локальные .gguf + optgroup «Облачные
+/// роутеры». Восстановление — как в эталоне King Orch: захваченный ДО
+/// перерисовки выбор важнее всего остального; недоступный выбор →
+/// disabled-пункт «⚠️ Модель недоступна — выберите из списка» + warn в лог,
+/// а НЕ молчаливая подстановка первого пункта. Возвращает фактическое
+/// значение селекта ('' если выбрать нечего).
+function fillUnifiedModelSelect(sel, current) {
+    if (!sel) return '';
+    const captured = sel.value || current || '';
+    sel.innerHTML = '';
+
+    const locals = Array.isArray(localModelsCatalog) ? localModelsCatalog : [];
+    for (const m of locals) {
         const opt = document.createElement('option');
         opt.value = m;
-        opt.text = labelOf ? labelOf(m) : m;
+        opt.text = modelFileName(m);
         opt.title = m;
         sel.appendChild(opt);
     }
-    sel.value = (current && models.includes(current)) ? current : models[0];
-    return sel.value;
-}
 
-async function refreshLocalModelsSelect() {
-    const sel = document.getElementById('ai-model-select');
-    if (!sel) return;
-    try {
-        const api = window.__TAURI__?.['llama-engine'];
-        if (!api?.getEngineConfig) {
-            throw new Error('плагин llama-engine не загрузился (vendor/llama-engine.js)');
+    const clouds = Array.isArray(gatewayModelsCatalog) ? gatewayModelsCatalog : [];
+    if (clouds.length) {
+        const group = document.createElement('optgroup');
+        group.label = 'Облачные роутеры';
+        for (const m of clouds) {
+            const opt = document.createElement('option');
+            opt.value = GATEWAY_PREFIX + m;
+            opt.text = '☁️ ' + m;
+            opt.title = m;
+            group.appendChild(opt);
         }
-        const cfg = await api.getEngineConfig();
-        const models = Array.isArray(cfg?.models) ? cfg.models : [];
-        const prev = aiSettings.modelPath;
-        aiSettings.modelPath = fillModelSelect(
-            sel, models, prev,
-            'Модель не выбрана (добавь её в панели ниже)',
-            modelFileName
-        );
-        if (prev && aiSettings.modelPath !== prev) {
-            systemLog('warn', `Ранее выбранная модель недоступна, выбрана: ${aiSettings.modelPath}`);
-        }
-        saveAiSettings();
-    } catch (e) {
-        systemLog('error', 'Не удалось получить список локальных моделей: ' + e);
-        sel.innerHTML = '<option value="">Ошибка загрузки списка моделей</option>';
+        sel.appendChild(group);
     }
-}
 
-async function refreshGatewayModelsSelect() {
-    const sel = document.getElementById('ai-gateway-model-select');
-    if (!sel) return;
-    try {
-        const models = await tauriInvoke('list_gateway_models');
-        aiSettings.gatewayModel = fillModelSelect(
-            sel, models, aiSettings.gatewayModel,
-            '— список моделей шлюза пуст / шлюз не настроен —'
-        );
-        saveAiSettings();
-    } catch (e) {
-        systemLog('error', 'Не удалось получить список моделей шлюза: ' + e);
-        sel.innerHTML = '<option value="">Ошибка загрузки списка моделей шлюза</option>';
+    const has = (v) => Array.from(sel.options).some(o => o.value === v);
+    if (captured && has(captured)) {
+        sel.value = captured;
+        return captured;
     }
+    if (captured) {
+        // Ожидание каталога: облачная модель задана, но список шлюза ещё
+        // не загружен — не предупреждаем, выбор встанет при загрузке.
+        if (isCloudChoice(captured) && !gatewayModelsCatalog) return '';
+        systemLog('warn', `Выбранная модель «${captured}» недоступна в каталоге — выберите модель вручную`);
+        const hint = document.createElement('option');
+        hint.value = '';
+        hint.textContent = '⚠️ Модель недоступна — выберите из списка';
+        hint.disabled = true;
+        sel.insertBefore(hint, sel.firstChild);
+        sel.value = '';
+        return '';
+    }
+    // Нового выбора нет: первый доступный пункт (локальная модель) — как
+    // раньше; если локальных нет, селект останется без значения.
+    if (locals.length) {
+        sel.value = locals[0];
+        return locals[0];
+    }
+    const hint = document.createElement('option');
+    hint.value = '';
+    hint.textContent = 'Модель не выбрана (добавь её в панели ниже)';
+    hint.disabled = true;
+    sel.insertBefore(hint, sel.firstChild);
+    sel.value = '';
+    return '';
 }
 
 function loadAiSettings() {
@@ -560,10 +629,9 @@ function loadAiSettings() {
     document.getElementById('context-val').innerText = aiSettings.contextSize;
     document.getElementById('chk-timestamps').checked = aiSettings.includeTimestamps;
     document.getElementById('chk-kv-quant').checked = aiSettings.kvQuant;
-    const engineSel = document.getElementById('ai-engine-select');
-    if (engineSel) engineSel.value = aiSettings.engine;
-    refreshLocalModelsSelect();
-    refreshGatewayModelsSelect();
+    refreshUnifiedModelSelect().catch((e) => {
+        systemLog('error', 'Не удалось загрузить список моделей: ' + e);
+    });
 }
 
 function saveAiSettings() {
@@ -610,12 +678,12 @@ async function handleSummaryAction(itemId) {
         const engine = aiSettings.engine || 'local';
         if (engine === 'gateway') {
             if (!aiSettings.gatewayModel) {
-                alert('Выберите модель шлюза в Настройках (поле «Модель шлюза (облако)» или кнопка ↻)!');
+                alert('Выберите облачную модель в Настройках (группа «Облачные роутеры» в едином списке моделей, кнопка ↻ обновляет список)!');
                 document.getElementById('gear-btn').click();
                 return;
             }
         } else if (!aiSettings.modelPath) {
-            alert('Сначала выберите локальную модель в Настройках (панели llama-engine ниже)!');
+            alert('Сначала выберите модель в Настройках (единый список: локальные .gguf или группа «Облачные роутеры»)!');
             document.getElementById('gear-btn').click();
             return;
         }
