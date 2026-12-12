@@ -163,12 +163,10 @@ fn build_tab_user_prompt(entry: &TabEntry, existing_clusters: &[String]) -> Stri
     )
 }
 
-/// Разбор ответа батча: JSONL-строки с `"id"`-якорем. Строка, оборванная по
-/// `length` на середине, просто не парсится — уже пришедшие строки вызывающий
-/// сохраняет сразу, а пропавшие id уходят в ретрай одиночными запросами.
-/// Fallback: один JSON-объект без id (модель проигнорировала батч-формат) при
-/// пачке из одной вкладки — прежнее поведение одиночного пути.
-fn parse_batch_response(raw: &str, batch_ids: &[String]) -> Vec<(String, Value)> {
+/// Срезать `<think>...` блоки из сырого ответа модели (reasoning-артефакты
+/// локальных моделей): закрытый блок вырезается целиком, незакрытый —
+/// отрезает остаток ответа (там контента всё равно не было бы).
+fn strip_think_blocks(raw: &str) -> String {
     let mut cleaned = raw.trim().to_string();
     while let Some(start) = cleaned.find("<think>") {
         if let Some(rel_end) = cleaned[start..].find("</think>") {
@@ -178,28 +176,91 @@ fn parse_batch_response(raw: &str, batch_ids: &[String]) -> Vec<(String, Value)>
             break;
         }
     }
-    let mut out: Vec<(String, Value)> = Vec::new();
-    for line in cleaned.lines() {
-        let line = line.trim().trim_end_matches(',');
-        if line.is_empty() {
+    cleaned
+}
+
+/// Балансный сканер JSON-объектов: находит все полные `{...}`-блоки в тексте
+/// (строки и экранирование внутри строк учитываются), независимо от того,
+/// лежат ли они по одному на строку (JSONL), напечатаны pretty-многострочно
+/// или обёрнуты в массив `[...]`. Оборванный по `length` хвост просто не
+/// даёт закрывающего баланса и пропускается — уже найденные объекты
+/// вызывающий сохраняет сразу, а пропавшие id добиваются одиночными
+/// запросами. Это не `lines()` (Баг №1 спеца: многострочный пример в
+/// промпте ломал построчный разбор целиком).
+fn scan_json_objects(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'{' {
+            i += 1;
             continue;
         }
-        // Строки-кандидаты: вся строка целиком, либо срез первого {...}..последнего }.
-        let candidates = std::iter::once(line).chain(
-            line.find('{')
-                .and_then(|s| line.rfind('}').map(|e| &line[s..=e])),
-        );
-        for cand in candidates {
-            if let Ok(v) = serde_json::from_str::<Value>(cand) {
-                if v.is_object() {
-                    if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
-                        if batch_ids.iter().any(|b| b == id) {
-                            out.push((id.to_string(), v));
-                            break;
-                        }
-                    }
+        // Балансный проход от '{': глубина скобок, внутри строки — с учётом \".
+        let mut depth: i32 = 0;
+        let mut in_string = false;
+        let mut escaped = false;
+        let mut j = i;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_string = false;
+                }
+            } else if b == b'"' {
+                in_string = true;
+            } else if b == b'{' {
+                depth += 1;
+            } else if b == b'}' {
+                depth -= 1;
+                if depth == 0 {
+                    break;
                 }
             }
+            j += 1;
+        }
+        if depth == 0 && j < bytes.len() {
+            out.push(text[i..=j].to_string());
+            i = j + 1;
+        } else {
+            // Незакрытый объект (оборван по length) — дальше балансных
+            // объектов быть не может, остаток не разбираем.
+            break;
+        }
+    }
+    out
+}
+
+/// Разбор ответа батча: объекты с `"id"`-якорями. Дубли одного id в ответе
+/// выбрасываются (Баг №3 спеца: иначе `stats.processed` накручивается
+/// дважды и кластеризация стартует раньше времени). Fallback: один
+/// JSON-объект без id (модель проигнорировала батч-формат) при пачке из
+/// одной вкладки — прежнее поведение одиночного пути.
+fn parse_batch_response(raw: &str, batch_ids: &[String]) -> Vec<(String, Value)> {
+    let cleaned = strip_think_blocks(raw);
+    let allowed: HashSet<&str> = batch_ids.iter().map(String::as_str).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for candidate in scan_json_objects(&cleaned) {
+        let Ok(v) = serde_json::from_str::<Value>(&candidate) else {
+            continue;
+        };
+        if v.is_array() {
+            // Модель обернула ответ в массив вопреки JSONL — элементы те же
+            // объекты-строки, разбираем их как обычные кандидаты.
+            if let Some(items) = v.as_array() {
+                for item in items {
+                    push_batch_row(item, &allowed, &mut seen, &mut out);
+                }
+            }
+            continue;
+        }
+        if v.is_object() {
+            push_batch_row(&v, &allowed, &mut seen, &mut out);
         }
     }
     if out.is_empty() && batch_ids.len() == 1 {
@@ -210,16 +271,28 @@ fn parse_batch_response(raw: &str, batch_ids: &[String]) -> Vec<(String, Value)>
     out
 }
 
-fn extract_json_object(raw: &str) -> Result<Value, String> {
-    let mut cleaned = raw.trim().to_string();
-    while let Some(start) = cleaned.find("<think>") {
-        if let Some(rel_end) = cleaned[start..].find("</think>") {
-            cleaned.replace_range(start..start + rel_end + "</think>".len(), "");
-        } else {
-            cleaned.truncate(start);
-            break;
-        }
+/// Одна строка батч-ответа в результат: только объекты с id из текущего
+/// батча, и только первая встреча id (дедупликация, Баг №3).
+fn push_batch_row(
+    v: &Value,
+    allowed: &HashSet<&str>,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<(String, Value)>,
+) {
+    if !v.is_object() {
+        return;
     }
+    let Some(id) = v.get("id").and_then(|x| x.as_str()) else {
+        return;
+    };
+    if !allowed.contains(id) || !seen.insert(id.to_string()) {
+        return;
+    }
+    out.push((id.to_string(), v.clone()));
+}
+
+fn extract_json_object(raw: &str) -> Result<Value, String> {
+    let cleaned = strip_think_blocks(raw);
     let trimmed = cleaned.trim();
     let stripped = trimmed
         .strip_prefix("```json")
@@ -447,6 +520,114 @@ const SINGLE_TOKENS: u32 = 2000;
 const CLUSTER_TOKENS: u32 = 2000;
 const LENGTH_MARKER: &str = "[cloud_length_no_content]";
 
+/// Сколько подряд транспортных отказов одиночных ретраев подряд терпим,
+/// прежде чем признать провайдера/шлюз мёртвым и прекратить долбёж
+/// (Баг №4 спеца: упавший батч из 15 иначе превращался в 15 последовательных
+/// `retry_single` в мёртвый ключ/URL/сеть, ×3 батча = до 44 запросов впустую).
+/// Успешный ретрай счётчик сбрасывает, транспортный Err — наращивает;
+/// json_parse отказы счётчик НЕ трогают (модель жива, ломается формат —
+/// это другая болезнь, её лечит parse_batch_response).
+const DEAD_PROVIDER_MAX_CONSECUTIVE: usize = 3;
+/// Короткий backoff после rate-limit отказов (429/rate/quota/limit в тексте
+/// ошибки): провайдер прямо говорит «подожди», игнорировать нельзя.
+const RATE_LIMIT_BACKOFF: Duration = Duration::from_secs(2);
+
+/// Признак rate-limit в тексте транспортной ошибки провайдера/шлюза.
+fn is_rate_limit_error(e: &str) -> bool {
+    let lower = e.to_lowercase();
+    lower.contains("429")
+        || lower.contains("rate")
+        || lower.contains("quota")
+        || lower.contains("too many")
+        || lower.contains("limit")
+}
+
+/// Состояние «дохлый провайдер» для цикла ретраев (Баг №4 спеца).
+/// Чистая логика счётчика — тестируема без бэкенда и AppHandle.
+#[derive(Debug, Default)]
+struct RetryGuard {
+    consecutive_transport: usize,
+    /// true после срабатывания порога: вызывающий обязан прекратить ретраи
+    /// и посчитать оставшиеся вкладки транспортными ошибками (не молчать).
+    tripped: bool,
+}
+
+impl RetryGuard {
+    /// Исход одного ретрая. `transport_err` — текст ошибки, если запрос
+    /// ушёл в транспортную ветку (не json_parse и не успех).
+    fn record(&mut self, transport_err: Option<&str>) {
+        match transport_err {
+            None => self.consecutive_transport = 0,
+            Some(_) => {
+                self.consecutive_transport += 1;
+                if self.consecutive_transport >= DEAD_PROVIDER_MAX_CONSECUTIVE {
+                    self.tripped = true;
+                }
+            }
+        }
+    }
+}
+
+/// Разбивка списка вкладок на батчи с двумя лимитами сразу: по числу штук
+/// (`batch_size`) И по суммарному объёму текста вкладок (`max_chars` —
+/// Баг №5 спеца: при n_ctx=8192 три вкладки по 3200 симв. + system + резерв
+/// выхода вылезали за окно; чистый count-лимит это не ловил). Одна вкладка
+/// больше капа всё равно идёт одна (иначе она не разметится никогда), но
+/// напарников в её батч не добавляем.
+fn chunk_entries(
+    entries: &[TabEntry],
+    batch_size: usize,
+    max_chars: Option<usize>,
+) -> Vec<Vec<TabEntry>> {
+    let batch_size = batch_size.max(1);
+    let mut chunks: Vec<Vec<TabEntry>> = Vec::new();
+    let mut current: Vec<TabEntry> = Vec::new();
+    let mut current_chars: usize = 0;
+    for entry in entries {
+        let chars = entry_input_chars(entry);
+        let fits_count = current.len() < batch_size;
+        let fits_chars = match max_chars {
+            None => true,
+            Some(cap) => current.is_empty() || current_chars + chars <= cap,
+        };
+        if !current.is_empty() && (!fits_count || !fits_chars) {
+            chunks.push(std::mem::take(&mut current));
+            current_chars = 0;
+        }
+        current_chars += chars;
+        current.push(entry.clone());
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+/// Объём входного текста вкладки для капа локального окна: блок промпта
+/// целиком (метаданные + PAGE_TEXT с бюджетом батча). Клоны не нужны —
+/// считаем по полям, тем же объёмом, что реально уходит в промпт.
+fn entry_input_chars(entry: &TabEntry) -> usize {
+    entry.url.chars().count()
+        + entry.domain.chars().count()
+        + entry.title.chars().count()
+        + entry.h1.chars().count()
+        + entry.description.chars().count()
+        + entry_text_sample(entry, batch_text_budget(entry))
+            .chars()
+            .count()
+}
+
+/// Кап суммарного входа локального батча из окна контекста (Баг №5):
+/// окно минус резерв выхода (batch_tokens), минус system-промт; остаток —
+/// в символы с запасом ×2 на токенизацию кириллицы (1 символ ≈ до 2 токенов
+/// у byte-level токенизаторов русских текстов; недооценка опаснее переоценки).
+fn local_input_chars_cap(n_ctx: u32, batch_tokens: u32) -> usize {
+    let system_chars = PROMPT_TRIAGE.chars().count();
+    let usable_tokens = (n_ctx as i64 - batch_tokens as i64 - 256).max(1024);
+    let usable_chars = (usable_tokens as usize / 2).saturating_sub(system_chars);
+    usable_chars.max(900)
+}
+
 #[derive(Debug, Default)]
 struct ErrorBreakdown {
     transport: usize,
@@ -634,8 +815,21 @@ impl RunStats {
     }
 }
 
+/// Эмиссия прогресса в UI: единый формат события tabs-ai-progress.
+fn emit_progress(app: &AppHandle, current: usize, total: usize, message: String) {
+    let _ = app.emit(
+        "tabs-ai-progress",
+        json!({
+            "current": current, "total": total, "stage": "analyze",
+            "message": message
+        }),
+    );
+}
+
 /// Главный цикл по батчам. Работаем с клонированными записями выборки;
 /// после каждого батча пропавшие id добиваются одиночными запросами.
+/// `max_input_chars` ограничивает суммарный вход батча (локальный кап окна,
+/// Баг №5); None — только count-лимит, как у облака.
 async fn run_triage_batches<B: TriageBackend>(
     app: &AppHandle,
     backend: &mut B,
@@ -643,14 +837,16 @@ async fn run_triage_batches<B: TriageBackend>(
     to_process: Vec<TabEntry>,
     batch_size: usize,
     batch_tokens: u32,
+    max_input_chars: Option<usize>,
     label: &str,
 ) -> RunStats {
     let total = to_process.len();
     let mut stats = RunStats::new();
-    // Порядок батчей — порядок в tabs.jsonl (порядок поступления), не сортировка id.
-    let order: Vec<String> = to_process.iter().map(|e| e.id.clone()).collect();
     let mut map: std::collections::HashMap<String, TabEntry> =
-        to_process.into_iter().map(|e| (e.id.clone(), e)).collect();
+        to_process.iter().map(|e| (e.id.clone(), e.clone())).collect();
+    // Нарезку делаем ДО mutable map по исходному порядку (порядок в
+    // tabs.jsonl — порядок поступления), кап считаем по снимкам.
+    let chunks = chunk_entries(&to_process, batch_size, max_input_chars);
 
     let mut known_clusters: Vec<String> = Vec::new();
     for e in map.values() {
@@ -661,20 +857,28 @@ async fn run_triage_batches<B: TriageBackend>(
     }
 
     let mut done: HashSet<String> = HashSet::new();
-    for chunk in order.chunks(batch_size.max(1)) {
+    let mut guard = RetryGuard::default();
+    'batches: for (chunk_idx, chunk) in chunks.iter().enumerate() {
         if cancel_flag.load(Ordering::SeqCst) {
             break;
         }
         stats.batches += 1;
-        let entries: Vec<TabEntry> = chunk.iter().filter_map(|id| map.get(id).cloned()).collect();
+        let entries: Vec<TabEntry> = chunk
+            .iter()
+            .filter_map(|e| map.get(&e.id).cloned())
+            .collect();
         let batch_ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
         let title0 = entries.first().map(|e| e.title.clone()).unwrap_or_default();
-        let _ = app.emit(
-            "tabs-ai-progress",
-            json!({
-                "current": done.len(), "total": total, "stage": "analyze",
-                "message": format!("{label} батч {}: {} вкладок ({})", stats.batches, batch_ids.len(), title0)
-            }),
+        emit_progress(
+            app,
+            done.len(),
+            total,
+            format!(
+                "{label} батч {}: {} вкладок ({})",
+                stats.batches,
+                batch_ids.len(),
+                title0
+            ),
         );
         let user_prompt = build_batch_user_prompt(&entries, &known_clusters);
         match backend.complete(PROMPT_TRIAGE, &user_prompt, batch_tokens).await {
@@ -717,9 +921,44 @@ async fn run_triage_batches<B: TriageBackend>(
                         continue;
                     }
                     if cancel_flag.load(Ordering::SeqCst) {
-                        break;
+                        break 'batches;
                     }
-                    retry_single(app, backend, &mut map, id, &mut known_clusters, &mut stats).await;
+                    let outcome = retry_single(
+                        app,
+                        backend,
+                        &mut map,
+                        id,
+                        &mut known_clusters,
+                        &mut stats,
+                        done.len(),
+                        total,
+                    )
+                    .await;
+                    if outcome.processed {
+                        done.insert(id.clone());
+                        guard.record(None);
+                    } else if let Some(err) = &outcome.transport_err {
+                        guard.record(Some(err));
+                        if is_rate_limit_error(err) {
+                            tokio::time::sleep(RATE_LIMIT_BACKOFF).await;
+                        }
+                    }
+                    if guard.tripped {
+                        let mut remaining: Vec<String> = batch_ids
+                            .iter()
+                            .filter(|id| !done.contains(*id))
+                            .cloned()
+                            .collect();
+                        for later in chunks.iter().skip(chunk_idx + 1) {
+                            for e in later {
+                                if !done.contains(&e.id) {
+                                    remaining.push(e.id.clone());
+                                }
+                            }
+                        }
+                        abort_remaining(app, &mut stats, &remaining, label);
+                        break 'batches;
+                    }
                 }
             }
             Err(e) => {
@@ -734,22 +973,101 @@ async fn run_triage_batches<B: TriageBackend>(
                     batch_ids.len(),
                     e
                 );
+                if is_rate_limit_error(&e) {
+                    tokio::time::sleep(RATE_LIMIT_BACKOFF).await;
+                }
                 // Транспортный фейл батча — одиночный ретрай каждой вкладки
-                // (бюджет 2000 против пустого length при 450 в инциденте).
+                // (бюджет 2000 против пустого length при 450 в инциденте),
+                // но не долбим мёртвого провайдера дальше порога (Баг №4).
                 for id in &batch_ids {
                     if cancel_flag.load(Ordering::SeqCst) {
-                        break;
+                        break 'batches;
                     }
-                    retry_single(app, backend, &mut map, id, &mut known_clusters, &mut stats).await;
+                    let outcome = retry_single(
+                        app,
+                        backend,
+                        &mut map,
+                        id,
+                        &mut known_clusters,
+                        &mut stats,
+                        done.len(),
+                        total,
+                    )
+                    .await;
+                    if outcome.processed {
+                        done.insert(id.clone());
+                        guard.record(None);
+                    } else if let Some(err) = &outcome.transport_err {
+                        guard.record(Some(err));
+                        if is_rate_limit_error(err) {
+                            tokio::time::sleep(RATE_LIMIT_BACKOFF).await;
+                        }
+                    }
+                    if guard.tripped {
+                        let mut remaining: Vec<String> = batch_ids
+                            .iter()
+                            .filter(|id| !done.contains(*id))
+                            .cloned()
+                            .collect();
+                        for later in chunks.iter().skip(chunk_idx + 1) {
+                            for e in later {
+                                if !done.contains(&e.id) {
+                                    remaining.push(e.id.clone());
+                                }
+                            }
+                        }
+                        abort_remaining(app, &mut stats, &remaining, label);
+                        break 'batches;
+                    }
                 }
             }
         }
+        emit_progress(
+            app,
+            done.len(),
+            total,
+            format!(
+                "{label}: готово {}/{} (батч {})",
+                done.len(),
+                total,
+                stats.batches
+            ),
+        );
     }
     stats
 }
 
+/// Срабатывание защиты от мёртвого провайдера (Баг №4): оставшиеся вкладки
+/// текущего и следующих батчей честно считаются транспортными ошибками
+/// (не молчим и не зависаем), юзеру — явное сообщение в прогрессе и логе.
+fn abort_remaining(
+    app: &AppHandle,
+    stats: &mut RunStats,
+    remaining_ids: &[String],
+    label: &str,
+) {
+    let skipped = remaining_ids.len();
+    let msg = format!(
+        "Провайдер недоступен: {} подряд транспортных ошибок — оставшиеся {} вкладок не отправляю, исправьте ключ/URL/модель и повторите",
+        DEAD_PROVIDER_MAX_CONSECUTIVE, skipped
+    );
+    log::error!("Tab AI: {msg} ({label})");
+    stats.errors.transport += skipped;
+    stats.last_error = msg.clone();
+    emit_progress(app, stats.processed, stats.processed + skipped, msg);
+}
+
+/// Исход одного одиночного ретрая для RetryGuard и прогресса вызывающего.
+struct RetryOutcome {
+    processed: bool,
+    transport_err: Option<String>,
+}
+
 /// Одиночный ретрай одной вкладки полным бюджетом (пропавший id батча или
 /// вкладка из упавшего батча). Ошибки классифицируются и пишутся в warn.
+/// Прогресс эмитится ДО запроса и после исхода (Баг №4 спеца: раньше бар
+/// замерзал на всё время серии ретраев), вызывающий получает RetryOutcome
+/// для RetryGuard и done-множества.
 async fn retry_single<B: TriageBackend>(
     app: &AppHandle,
     backend: &mut B,
@@ -757,22 +1075,58 @@ async fn retry_single<B: TriageBackend>(
     id: &str,
     known_clusters: &mut Vec<String>,
     stats: &mut RunStats,
-) {
+    done_before: usize,
+    total: usize,
+) -> RetryOutcome {
     let Some(snapshot) = map.get(id).cloned() else {
-        return;
+        return RetryOutcome {
+            processed: false,
+            transport_err: None,
+        };
     };
+    emit_progress(
+        app,
+        done_before,
+        total,
+        format!("Одиночный запрос: {}", snapshot.title),
+    );
     let user_prompt = build_tab_user_prompt(&snapshot, known_clusters);
     match backend.complete(PROMPT_TRIAGE, &user_prompt, SINGLE_TOKENS).await {
         Ok(raw) => match extract_json_object(&raw) {
             Ok(v) => {
                 if let Some(entry) = map.get_mut(id) {
                     match apply_and_save(app, entry, &v, known_clusters) {
-                        Ok(()) => stats.processed += 1,
+                        Ok(()) => {
+                            stats.processed += 1;
+                            emit_progress(
+                                app,
+                                done_before + 1,
+                                total,
+                                format!("Готово: {}", snapshot.title),
+                            );
+                            return RetryOutcome {
+                                processed: true,
+                                transport_err: None,
+                            };
+                        }
                         Err(e) => {
                             stats.errors.transport += 1;
-                            stats.last_error = e;
+                            stats.last_error = e.clone();
+                            log::warn!(
+                                "Tab AI single save error ({}): {}",
+                                snapshot.url,
+                                e
+                            );
+                            return RetryOutcome {
+                                processed: false,
+                                transport_err: Some(e),
+                            };
                         }
                     }
+                }
+                RetryOutcome {
+                    processed: false,
+                    transport_err: None,
                 }
             }
             Err(e) => {
@@ -792,18 +1146,38 @@ async fn retry_single<B: TriageBackend>(
                         stats.last_error
                     );
                 }
+                emit_progress(
+                    app,
+                    done_before,
+                    total,
+                    format!("Ошибка формата ответа: {}", snapshot.title),
+                );
+                RetryOutcome {
+                    processed: false,
+                    transport_err: None,
+                }
             }
         },
         Err(e) => {
             let kind = classify_transport_error(&e);
             stats.bump_transport(kind, 1);
-            stats.last_error = e;
+            stats.last_error = e.clone();
             log::warn!(
                 "Tab AI single {} error ({}): {}",
                 kind,
                 snapshot.url,
                 stats.last_error
             );
+            emit_progress(
+                app,
+                done_before,
+                total,
+                format!("Ошибка запроса: {} — {}", snapshot.title, kind),
+            );
+            RetryOutcome {
+                processed: false,
+                transport_err: Some(e),
+            }
         }
     }
 }
@@ -860,6 +1234,8 @@ pub async fn analyze_tabs_ai(
                 10
             };
             let batch_tokens = ((n_ctx / 2).max(1024)).min(8192) as u32;
+            // Баг №5: суммарный кап входа от окна (count-лимита мало).
+            let chars_cap = local_input_chars_cap(n_ctx, batch_tokens);
             let mut backend = LocalBackend {
                 engine: Arc::new(std::sync::Mutex::new(engine)),
                 cancel_flag: cancel_flag.clone(),
@@ -871,6 +1247,7 @@ pub async fn analyze_tabs_ai(
                 to_process.clone(),
                 batch_size,
                 batch_tokens,
+                Some(chars_cap),
                 "Локально",
             )
             .await
@@ -904,6 +1281,7 @@ pub async fn analyze_tabs_ai(
                 to_process.clone(),
                 BATCH_CLOUD,
                 BATCH_TOKENS_CLOUD,
+                None,
                 "Шлюз",
             )
             .await;
@@ -933,6 +1311,7 @@ pub async fn analyze_tabs_ai(
                 to_process.clone(),
                 BATCH_CLOUD,
                 BATCH_TOKENS_CLOUD,
+                None,
                 "API",
             )
             .await
@@ -1055,4 +1434,113 @@ async fn run_cluster_step(
     let (changed, _total) =
         mutate_entries_locked(app, |entries| apply_cluster_mapping(entries, &mapping))?;
     Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab(id: &str, raw_text: &str) -> TabEntry {
+        TabEntry {
+            id: id.to_string(),
+            url: format!("https://example.com/{id}"),
+            domain: "example.com".into(),
+            title: format!("Заголовок {id}"),
+            description: String::new(),
+            h1: String::new(),
+            raw_text: raw_text.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// Баг №1 спеца: модель копирует многострочный (pretty) пример —
+    /// построчный разбор давал 0 строк. Сканер обязан достать объекты.
+    #[test]
+    fn parse_pretty_multiline_objects() {
+        let raw = "{\n  \"id\": \"tab_1\",\n  \"kind\": \"tool\"\n}\n{\n  \"id\": \"tab_2\",\n  \"kind\": \"docs\"\n}\n";
+        let ids = vec!["tab_1".to_string(), "tab_2".to_string()];
+        let parsed = parse_batch_response(raw, &ids);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].0, "tab_1");
+        assert_eq!(parsed[1].0, "tab_2");
+    }
+
+    /// Баг №1 спеца: ответ, обёрнутый моделью в массив `[...]`, тоже разбирается.
+    #[test]
+    fn parse_array_wrapped_response() {
+        let raw = "[{\"id\":\"tab_1\",\"kind\":\"tool\"},{\"id\":\"tab_2\",\"kind\":\"docs\"}]";
+        let ids = vec!["tab_1".to_string(), "tab_2".to_string()];
+        let parsed = parse_batch_response(raw, &ids);
+        assert_eq!(parsed.len(), 2);
+    }
+
+    /// Баг №3 спеца: дубль id в одном батче не должен дважды накручивать
+    /// processed — парсер оставляет только первую встречу.
+    #[test]
+    fn parse_deduplicates_ids() {
+        let raw = "{\"id\":\"tab_1\",\"kind\":\"tool\"}\n{\"id\":\"tab_1\",\"kind\":\"docs\"}\n";
+        let ids = vec!["tab_1".to_string()];
+        let parsed = parse_batch_response(raw, &ids);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(
+            parsed[0].1.get("kind").and_then(|v| v.as_str()),
+            Some("tool"),
+            "первая строка выигрывает, дубль отброшен"
+        );
+    }
+
+    /// Оборванный по length хвост не теряет уже пришедшие строки и не
+    /// роняет разбор целиком.
+    #[test]
+    fn parse_keeps_complete_objects_before_truncated_tail() {
+        let raw = "{\"id\":\"tab_1\",\"kind\":\"tool\"}\n{\"id\":\"tab_2\",\"kind\":\"do";
+        let ids = vec!["tab_1".to_string(), "tab_2".to_string()];
+        let parsed = parse_batch_response(raw, &ids);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0, "tab_1");
+    }
+
+    /// Баг №4 спеца: защита от мёртвого провайдера — три подряд
+    /// транспортных фейла ретраев взводят tripped, json_parse порог не
+    /// крутит, успех сбрасывает счётчик.
+    #[test]
+    fn retry_guard_trips_after_consecutive_transport() {
+        let mut g = RetryGuard::default();
+        g.record(Some("HTTP 401 invalid key"));
+        g.record(Some("HTTP 401 invalid key"));
+        assert!(!g.tripped);
+        g.record(None);
+        assert_eq!(g.consecutive_transport, 0, "успех сбрасывает серию");
+        g.record(Some("HTTP 401 invalid key"));
+        g.record(Some("HTTP 401 invalid key"));
+        g.record(Some("HTTP 401 invalid key"));
+        assert!(g.tripped);
+        assert!(is_rate_limit_error("HTTP 429 Too Many Requests"));
+        assert!(!is_rate_limit_error("HTTP 401 invalid key"));
+    }
+
+    /// Баг №5 спеца: нарезка по суммарным символам — две вкладки по 3000
+    /// символов при капе 4000 не должны лежать в одном батче, а при капе
+    /// None прежнее count-поведение сохраняется.
+    #[test]
+    fn chunk_entries_respects_char_cap() {
+        let entries = vec![tab("a", &"x".repeat(3000)), tab("b", &"y".repeat(3000))];
+        let capped = chunk_entries(&entries, 15, Some(4000));
+        assert_eq!(capped.len(), 2, "кап разделил батч: {:?}", capped.iter().map(|c| c.len()).collect::<Vec<_>>());
+        let uncapped = chunk_entries(&entries, 15, None);
+        assert_eq!(uncapped.len(), 1);
+        // Одна вкладка больше капа идёт одна, но не теряется.
+        let huge = chunk_entries(&entries[..1], 15, Some(10));
+        assert_eq!(huge.len(), 1);
+        assert_eq!(huge[0].len(), 1);
+    }
+
+    /// Баг №5 спеца: кап локального входа при n_ctx=8192 обязан не
+    /// позволять 3×3200 симв. + system + резерв 4096 (прежняя дыра > окна).
+    #[test]
+    fn local_chars_cap_fits_window() {
+        let cap = local_input_chars_cap(8192, 4096);
+        assert!(cap < 9600, "кап {cap} обязан быть меньше 3×3200");
+        assert!(cap >= 900, "кап не должен схлопываться в ноль: {cap}");
+    }
 }
