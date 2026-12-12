@@ -15,6 +15,9 @@
     "process:default",
     "updater:default",
     "logs:default",
-    "ytdlp:default"
+    "ytdlp:default",
+    "llama-engine:default",
+    "cloud-routers:default",
+    "about-updates:default"
   ]
 }

@@ -94,27 +94,33 @@
             <button class="btn" id="btn-check-updates" style="width: auto; margin: 0; background: #444;">🔄 Проверить обновления</button>
         </div>
 
-        <!-- Настройки AI Саммари -->
+        <!-- Настройки AI Саммари: модели ведёт плагин plugin-llama-engine
+             (панели ниже), выбор активной модели — собственность хоста
+             (плагин ключа selected_model не держит, см. generate.rs).
+             Раньше здесь жил самописный селектор + models.json — удалён при
+             миграции на плагин 12.12.26. -->
         <div style="padding: 20px 40px; background: #151515; border-bottom: 1px solid #383838;">
             <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 15px;">🧠 Настройки AI Саммари</h3>
 
-            <div style="display: flex; gap: 10px; margin-bottom: 15px; align-items: center;">
-                <button class="btn" id="btn-select-model" style="width: auto; margin: 0; background: #444;">📂 Выбрать .gguf модель с ПК</button>
-                <span id="current-model-path" style="color: #aaa; font-size: 13px; word-break: break-all;">Модель не выбрана</span>
-            </div>
-
-            <div style="display: flex; gap: 10px; margin-bottom: 15px; align-items: center;">
-                <select id="model-download-select" style="padding: 8px; border-radius: 4px; background: #222; color: #fff; border: 1px solid #444; flex: 1;">
-                    <option value="">Загрузка списка моделей...</option>
+            <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center;">
+                <label style="color: #ccc; font-size: 14px; min-width: 150px;">Активная локальная модель:</label>
+                <select id="ai-model-select" style="padding: 8px; border-radius: 4px; background: #222; color: #fff; border: 1px solid #444; flex: 1;">
+                    <option value="">Модель не выбрана (добавь её в панели ниже)</option>
                 </select>
-                <button class="btn" id="btn-download-model" style="width: auto; margin: 0; background: #2ea043;">⬇️ Скачать из сети</button>
             </div>
-
-            <div id="download-progress-container" class="hidden" style="margin-bottom: 15px;">
-                <div style="width: 100%; background: #333; height: 10px; border-radius: 5px; overflow: hidden;">
-                    <div id="download-progress-bar" style="width: 0%; height: 100%; background: #2ea043; transition: width 0.2s;"></div>
-                </div>
-                <div id="download-status" style="font-size: 12px; color: #aaa; margin-top: 5px;">Скачивание... 0%</div>
+            <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: center;">
+                <label style="color: #ccc; font-size: 14px; min-width: 150px;">Движок саммари:</label>
+                <select id="ai-engine-select" style="padding: 8px; border-radius: 4px; background: #222; color: #fff; border: 1px solid #444; flex: 1;">
+                    <option value="local">Локальная .gguf модель (llama-server на ПК)</option>
+                    <option value="gateway">Единый шлюз cloud-routers (облако)</option>
+                </select>
+            </div>
+            <div style="display: flex; gap: 10px; margin-bottom: 15px; align-items: center;">
+                <label style="color: #ccc; font-size: 14px; min-width: 150px;">Модель шлюза (облако):</label>
+                <select id="ai-gateway-model-select" style="padding: 8px; border-radius: 4px; background: #222; color: #fff; border: 1px solid #444; flex: 1;">
+                    <option value="">— список моделей шлюза пуст / шлюз не настроен —</option>
+                </select>
+                <button class="btn" id="btn-refresh-gateway-models" style="width: auto; margin: 0; background: #444;">↻</button>
             </div>
 
             <div style="display: flex; gap: 20px; align-items: center; margin-bottom: 15px;">
@@ -130,6 +136,31 @@
                     <input type="checkbox" id="chk-kv-quant"> Квантизация KV (экономит VRAM, но замедляет)
                 </label>
             </div>
+        </div>
+
+        <!-- Панели плагинов (эталон — King Orch, template-settings-lazy-panels) -->
+        <div style="padding: 20px 40px; background: #151515; border-bottom: 1px solid #383838;">
+            <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 10px;">🦙 Движок llama.cpp</h3>
+            <llama-engine-panel></llama-engine-panel>
+        </div>
+        <div style="padding: 20px 40px; background: #151515; border-bottom: 1px solid #383838;">
+            <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 10px;">⬇️ Скачать новую модель LLM</h3>
+            <llama-download-panel></llama-download-panel>
+        </div>
+        <div style="padding: 20px 40px; background: #151515; border-bottom: 1px solid #383838;">
+            <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 10px;">📦 Локальные модели LLM</h3>
+            <llama-models-panel></llama-models-panel>
+        </div>
+        <div style="padding: 20px 40px; background: #151515; border-bottom: 1px solid #383838;">
+            <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 10px;">☁️ Облачные модели (единый шлюз)</h3>
+            <!-- routers="gateway": только свой нативный шлюз. Один запущенный
+                 процесс на все хосты (server.json, порт 20131) — второй хост
+                 переиспользует его через ensure_started/reconcile плагина. -->
+            <cloud-routers-panel routers="gateway"></cloud-routers-panel>
+        </div>
+        <div style="padding: 20px 40px; background: #151515; border-bottom: 1px solid #383838;">
+            <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 10px;">ℹ️ О приложении и обновления</h3>
+            <about-updates-panel repo="Sankyuubigan/local-bookmarks-hub"></about-updates-panel>
         </div>
 
         <div style="padding: 20px 40px; background: #1a1a1a; border-bottom: 1px solid #383838;">
@@ -229,11 +260,18 @@
         <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px; font-size:13px;">
             <label>Движок:
                 <select id="triage-ai-mode" class="triage-inline-select" style="margin-top:5px;">
-                    <option value="local_gguf">Локальная .gguf модель (LlamaEngine из Настроек)</option>
+                    <option value="local_gguf">Локальная .gguf модель (из Настроек)</option>
+                    <option value="cloud_gateway">Единый шлюз cloud-routers (облако)</option>
                     <option value="openai_api">OpenAI-совместимый API (OpenAI / OpenRouter / Ollama)</option>
                 </select>
             </label>
             <div id="triage-ai-local-hint" style="padding:8px 10px; background:#151515; border:1px solid #333; border-radius:4px; color:#aaa; font-size:12px;"></div>
+            <div id="triage-ai-gateway-fields" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+                <select id="triage-ai-gateway-model" class="triage-inline-select" style="margin-top:0;">
+                    <option value="">— список моделей шлюза пуст / шлюз не настроен —</option>
+                </select>
+                <div style="color:#aaa; font-size:12px;">Один запущенный шлюз на все приложения (King Orch и это); модели настраиваются в панели cloud-routers в Настройках.</div>
+            </div>
             <div id="triage-ai-api-fields" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
                 <input type="text" id="triage-api-url" placeholder="Base URL (например https://api.openai.com/v1 или http://127.0.0.1:11434/v1)" style="margin-bottom:0;">
                 <input type="password" id="triage-api-key" placeholder="API Key (для локальной Ollama можно пустой)" style="margin-bottom:0;">
@@ -295,6 +333,13 @@
     <div class="trash-text">Удалить элемент</div>
 </div>
 
+<!-- Плагины cross-app-plugins: IIFE на window.__TAURI__ (withGlobalTauri),
+     регистрируют web-components <llama-*-panel>, <cloud-routers-panel>,
+     <about-updates-panel>. Должны грузиться ДО наших скриптов: панели в
+     разметке апгрейдятся сразу, а state.js/actions.js читают API позже. -->
+<script src="vendor/llama-engine.js"></script>
+<script src="vendor/cloud-routers.js"></script>
+<script src="vendor/about-updates.js"></script>
 <script src="state.js"></script>
 <script src="utils.js"></script>
 <script src="storage.js"></script>

@@ -44,6 +44,15 @@
     ]
   },
   "plugins": {
+    "llama-engine": {
+      "data_dir_name": "com.localbookmarks.hub"
+    },
+    "cloud-routers": {
+      "data_dir_name": "com.localbookmarks.hub"
+    },
+    "about-updates": {
+      "repo": "Sankyuubigan/local-bookmarks-hub"
+    },
     "logs": {
       "last_logs": true,
       "log_file_name": "bookmarks.log"

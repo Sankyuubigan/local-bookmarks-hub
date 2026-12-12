@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
-use crate::llm::LlamaEngine;
+use crate::ai_engine::LocalEngine;
+use crate::cloud_gateway;
 use crate::tabs_triage::{load_entries, save_entries, update_single_entry, TabEntry};
 use crate::AppState;
 
@@ -16,9 +17,12 @@ const PROMPT_CLUSTERS: &str = include_str!("../../prompts/system_tabs_clusters.t
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct TabsAiRequest {
-    pub mode: String, // "local_gguf" | "openai_api"
+    pub mode: String, // "local_gguf" | "cloud_gateway" | "openai_api"
     #[serde(default)]
     pub model_path: String,
+    /// Модель обязательного шлюза (комбо/`provider/model`) для режима cloud_gateway.
+    #[serde(default)]
+    pub gateway_model: String,
     #[serde(default = "default_ctx")]
     pub context_size: u32,
     #[serde(default)]
@@ -373,7 +377,7 @@ pub async fn analyze_tabs_ai(
                 "message": "Загрузка локальной GGUF модели..."
             }));
 
-            let engine = LlamaEngine::new(&model_path, n_ctx, kv_quant)?;
+            let engine = LocalEngine::new(&app_clone, &model_path, n_ctx, kv_quant, 0.15)?;
             let mut known_clusters: Vec<String> = Vec::new();
             let mut ok_cnt = 0usize;
             let mut err_cnt = 0usize;
@@ -391,7 +395,7 @@ pub async fn analyze_tabs_ai(
                 }));
 
                 let user_prompt = build_tab_user_prompt(&entry, &known_clusters);
-                match engine.generate(PROMPT_TRIAGE, &user_prompt, 450, 0.15, cancel_flag.clone(), |_, _| {}) {
+                match engine.generate(PROMPT_TRIAGE, &user_prompt, 450, cancel_flag.clone(), |_, _| {}) {
                     Ok(raw_out) => match extract_json_object(&raw_out) {
                         Ok(json_val) => {
                             apply_ai_json(&mut entry, &json_val);
@@ -432,7 +436,7 @@ pub async fn analyze_tabs_ai(
                             "stage": "cluster",
                             "message": "Унификация названий кластеров..."
                         }));
-                        if let Ok(raw_map) = engine.generate(PROMPT_CLUSTERS, &cluster_prompt, 800, 0.1, cancel_flag.clone(), |_, _| {}) {
+                        if let Ok(raw_map) = engine.generate(PROMPT_CLUSTERS, &cluster_prompt, 800, cancel_flag.clone(), |_, _| {}) {
                             if let Ok(map_json) = extract_json_object(&raw_map) {
                                 apply_cluster_mapping(&mut all_entries, &map_json);
                                 let _ = save_entries(&app_clone, &all_entries);
@@ -450,6 +454,81 @@ pub async fn analyze_tabs_ai(
         processed = res.0;
         error_count = res.1;
         last_error = res.2;
+    } else if req.mode == "cloud_gateway" {
+        let model = req.gateway_model.trim().to_string();
+        if model.is_empty() {
+            return Err("Модель единого шлюза не выбрана. Выберите её в выпадающем списке (Настройки → Шлюз или модалка AI).".to_string());
+        }
+        cloud_gateway::ensure_started(&app).await?;
+        let _ = app.emit("tabs-ai-progress", json!({
+            "current": 0, "total": total, "stage": "load",
+            "message": format!("Единый шлюз cloud-routers, модель {}...", model)
+        }));
+
+        let mut known_clusters: Vec<String> = entries
+            .iter()
+            .filter_map(|e| {
+                let c = e.ai.cluster.trim();
+                if c.is_empty() || c == "Общее / Неразобрано" { None } else { Some(c.to_string()) }
+            })
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        for (idx, mut entry) in to_process.into_iter().enumerate() {
+            if cancel_flag.load(Ordering::SeqCst) {
+                return Err("Анализ вкладок отменён пользователем".to_string());
+            }
+            let _ = app.emit("tabs-ai-progress", json!({
+                "current": idx + 1, "total": total, "stage": "analyze",
+                "message": format!("Шлюз {}/{}: {}", idx + 1, total, entry.title)
+            }));
+
+            let user_prompt = build_tab_user_prompt(&entry, &known_clusters);
+            match cloud_gateway::chat(&app, &model, PROMPT_TRIAGE, &user_prompt, 450, 0.15).await {
+                Ok(raw_out) => match extract_json_object(&raw_out) {
+                    Ok(json_val) => {
+                        apply_ai_json(&mut entry, &json_val);
+                        if !entry.ai.cluster.is_empty() && !known_clusters.contains(&entry.ai.cluster) {
+                            known_clusters.push(entry.ai.cluster.clone());
+                        }
+                        if let Err(e) = update_single_entry(&app, entry.clone()) {
+                            error_count += 1;
+                            last_error = e;
+                        } else {
+                            processed += 1;
+                            let _ = app.emit("tab-triage-updated", json!({ "id": entry.id }));
+                        }
+                    }
+                    Err(e) => {
+                        error_count += 1;
+                        last_error = e;
+                    }
+                },
+                Err(e) => {
+                    error_count += 1;
+                    last_error = e;
+                    log::error!("Gateway error for {}: {}", entry.url, last_error);
+                }
+            }
+        }
+
+        if !cancel_flag.load(Ordering::SeqCst) && processed >= 4 {
+            if let Ok(mut all_entries) = load_entries(&app) {
+                if let Some(cluster_prompt) = build_cluster_consolidation_prompt(&all_entries) {
+                    let _ = app.emit("tabs-ai-progress", json!({
+                        "current": total, "total": total, "stage": "cluster",
+                        "message": "Унификация кластеров через шлюз..."
+                    }));
+                    if let Ok(raw_map) = cloud_gateway::chat(&app, &model, PROMPT_CLUSTERS, &cluster_prompt, 800, 0.1).await {
+                        if let Ok(map_json) = extract_json_object(&raw_map) {
+                            apply_cluster_mapping(&mut all_entries, &map_json);
+                            let _ = save_entries(&app, &all_entries);
+                        }
+                    }
+                }
+            }
+        }
     } else if req.mode == "openai_api" {
         if req.api_base_url.trim().is_empty() || req.api_model.trim().is_empty() {
             return Err("Укажите Base URL и имя модели для OpenAI-совместимого API.".to_string());

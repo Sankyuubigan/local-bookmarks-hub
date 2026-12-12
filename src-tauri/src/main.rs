@@ -1,10 +1,9 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod ai_engine;
+mod cloud_gateway;
 mod domain;
-mod llm;
 mod processor;
-mod downloader;
-mod llamacpp_installer;
 mod db_file;
 mod tabs_triage;
 mod tabs_ai;
@@ -124,12 +123,22 @@ async fn start_processing(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
     model_path: String,
+    gateway_model: String,
+    engine: String,
     url: String,
     include_timestamps: bool,
     context_size: u32,
     kv_quantization: bool,
 ) -> Result<String, String> {
-    log::info!("Используемая модель: {}", model_path);
+    let use_gateway = engine.eq_ignore_ascii_case("gateway");
+    if use_gateway {
+        if gateway_model.trim().is_empty() {
+            return Err("Движок «gateway»: модель шлюза не выбрана. Выберите её в Настройках (↻ обновить список моделей шлюза).".to_string());
+        }
+        log::info!("Используется единый шлюз cloud-routers, модель: {}", gateway_model);
+    } else {
+        log::info!("Используемая модель: {}", model_path);
+    }
 
     state.cancel_flag.store(false, Ordering::SeqCst);
     let cancel_flag = state.cancel_flag.clone();
@@ -146,6 +155,21 @@ async fn start_processing(
     };
 
     let (sub_path, info_path) = processor::fetch_media_data(&app, &url, cancel_flag.clone()).await?;
+
+    if use_gateway {
+        // Шлюз: один генеративный процесс на все хосты (ensure_started внутри
+        // chat идемпотентен). Spawn_blocking не нужен: весь путь асинхронен.
+        return processor::run_smart_summary_gateway(
+            app,
+            gateway_model,
+            sub_path,
+            info_path,
+            include_timestamps,
+            sponsor_segments,
+            cancel_flag,
+        )
+        .await;
+    }
 
     let result = tokio::task::spawn_blocking(move || {
         processor::run_smart_summary(
@@ -173,15 +197,9 @@ async fn stop_processing(state: tauri::State<'_, AppState>) -> Result<(), String
     Ok(())
 }
 
-#[tauri::command]
-async fn install_engine(variant: Option<String>) -> Result<String, String> {
-    llamacpp_installer::install(variant)
-}
-
-#[tauri::command]
-async fn get_engine_status() -> Result<serde_json::Value, String> {
-    Ok(llamacpp_installer::engine_status())
-}
+// install_engine/get_engine_status удалены при миграции на plugin-llama-engine:
+// установкой движка и статусом владеет плагин (команды llama-engine:* + панель
+// <llama-engine-panel>). Наша старая обёртка llamacpp_installer.rs мертва.
 
 fn main() {
     plugin_log_collector::early_init("bookmarks.log");
@@ -190,6 +208,9 @@ fn main() {
     tauri::Builder::default()
         .plugin(plugin_log_collector::init())
         .plugin(plugin_ytdlp_wrapper::init())
+        .plugin(plugin_llama_engine::init())
+        .plugin(plugin_cloud_routers::init())
+        .plugin(plugin_about_updates::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
@@ -201,9 +222,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start_processing,
             stop_processing,
-            downloader::download_model,
-            install_engine,
-            get_engine_status,
+            cloud_gateway::list_gateway_models,
             db_file::read_text_file,
             db_file::write_text_file,
             db_file::get_last_db_path,

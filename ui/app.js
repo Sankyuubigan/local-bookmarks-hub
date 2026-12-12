@@ -9,7 +9,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     initLazyLoading();
     await loadData();
     loadAiSettings();
-    loadModelsList();
     setupTabs();
     systemLog('info', 'Инициализация интерфейса завершена.');
 

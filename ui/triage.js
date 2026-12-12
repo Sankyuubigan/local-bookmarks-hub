@@ -19,10 +19,12 @@ let triageFilters = {
 
 let triageAiConfig = JSON.parse(localStorage.getItem('triage_ai_config')) || {
     mode: 'local_gguf',
+    gatewayModel: '',
     apiBaseUrl: 'https://api.openai.com/v1',
     apiKey: '',
     apiModel: 'gpt-4o-mini'
 };
+triageAiConfig.gatewayModel = triageAiConfig.gatewayModel || '';
 
 function saveTriageAiConfig() {
     localStorage.setItem('triage_ai_config', JSON.stringify(triageAiConfig));
@@ -250,6 +252,8 @@ function openAiModal() {
     if (!modal) return;
     const modeSel = document.getElementById('triage-ai-mode');
     const apiBox = document.getElementById('triage-ai-api-fields');
+    const gatewayBox = document.getElementById('triage-ai-gateway-fields');
+    const gatewaySel = document.getElementById('triage-ai-gateway-model');
     const localHint = document.getElementById('triage-ai-local-hint');
 
     if (modeSel) modeSel.value = triageAiConfig.mode || 'local_gguf';
@@ -258,18 +262,40 @@ function openAiModal() {
     document.getElementById('triage-api-model').value = triageAiConfig.apiModel || 'gpt-4o-mini';
 
     const syncModeUi = () => {
-        const isApi = modeSel.value === 'openai_api';
+        const mode = modeSel.value;
+        const isApi = mode === 'openai_api';
+        const isGateway = mode === 'cloud_gateway';
         apiBox?.classList.toggle('hidden', !isApi);
-        localHint?.classList.toggle('hidden', isApi);
+        gatewayBox?.classList.toggle('hidden', !isGateway);
+        localHint?.classList.toggle('hidden', isApi || isGateway);
         if (localHint) {
             localHint.textContent = aiSettings?.modelPath
                 ? `Будет использована модель: ${aiSettings.modelPath}`
-                : 'Модель .gguf не выбрана в Настройках! Выбери её в шестерёнке (⚙️) или переключись на OpenAI-совместимый API.';
+                : 'Локальная модель не выбрана в Настройках (шестерёнка → «Активная локальная модель»). Добавь .gguf в панели llama-engine ниже или переключись на шлюз/API.';
+        }
+        if (isGateway && gatewaySel) {
+            refreshTriageGatewayModels(gatewaySel);
         }
     };
     modeSel.onchange = syncModeUi;
     syncModeUi();
     modal.classList.remove('hidden');
+}
+
+async function refreshTriageGatewayModels(sel) {
+    try {
+        const models = await tauriInvoke('list_gateway_models');
+        const current = triageAiConfig.gatewayModel || aiSettings?.gatewayModel || '';
+        const value = fillModelSelect(
+            sel, models, current,
+            '— список моделей шлюза пуст / шлюз не настроен —'
+        );
+        triageAiConfig.gatewayModel = value;
+        saveTriageAiConfig();
+    } catch (e) {
+        systemLog('error', 'Не удалось получить список моделей шлюза: ' + e);
+        sel.innerHTML = '<option value="">Ошибка загрузки списка моделей шлюза</option>';
+    }
 }
 
 async function runTabsAiAnalysis() {
@@ -278,6 +304,7 @@ async function runTabsAiAnalysis() {
     const reanalyzeAll = document.getElementById('triage-ai-reanalyze').checked;
 
     triageAiConfig.mode = mode;
+    triageAiConfig.gatewayModel = document.getElementById('triage-ai-gateway-model')?.value || triageAiConfig.gatewayModel || '';
     triageAiConfig.apiBaseUrl = document.getElementById('triage-api-url').value.trim();
     triageAiConfig.apiKey = document.getElementById('triage-api-key').value.trim();
     triageAiConfig.apiModel = document.getElementById('triage-api-model').value.trim();
@@ -294,6 +321,7 @@ async function runTabsAiAnalysis() {
             req: {
                 mode,
                 model_path: aiSettings?.modelPath || '',
+                gateway_model: triageAiConfig.gatewayModel || aiSettings?.gatewayModel || '',
                 context_size: aiSettings?.contextSize || 8192,
                 kv_quantization: !!aiSettings?.kvQuant,
                 api_base_url: triageAiConfig.apiBaseUrl,

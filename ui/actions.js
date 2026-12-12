@@ -239,47 +239,32 @@ function setupEventListeners() {
         }
     });
 
-    // --- СЛУШАТЕЛИ AI САММАРИ ---
-    document.getElementById('btn-select-model').addEventListener('click', async () => {
-        if (!isTauri) return;
-        try {
-            const selected = await open({ filters:[{ name: 'GGUF Models', extensions: ['gguf'] }] });
-            if (selected) {
-                aiSettings.modelPath = selected;
-                saveAiSettings();
-                document.getElementById('current-model-path').innerText = selected;
-            }
-        } catch (e) { systemLog('error', 'Ошибка выбора модели: ' + e); }
+    // --- ВЫБОР МОДЕЛИ AI (плагины llama-engine / cloud-routers) ---
+    // Список локальных моделей ведёт плагин (getEngineConfig().models +
+    // событие llama:models-changed от его панелей); список моделей шлюза —
+    // хостовая команда list_gateway_models (__TAURI__ cloud-routers get_combos).
+    // Хост только хранит выбранное в ai_settings (modelPath / gatewayModel).
+    document.getElementById('ai-model-select')?.addEventListener('change', (e) => {
+        aiSettings.modelPath = e.target.value;
+        saveAiSettings();
     });
 
-    document.getElementById('btn-download-model').addEventListener('click', async () => {
-        if (!isTauri) return;
-        const select = document.getElementById('model-download-select');
-        const url = select.value;
-        if (!url) return alert('Выберите модель из списка!');
-        
-        const name = select.options[select.selectedIndex].text.split('(')[0].trim() + '.gguf';
-        try {
-            const savePath = await save({ filters: [{ name: 'GGUF', extensions: ['gguf'] }], defaultPath: name });
-            if (savePath) {
-                document.getElementById('download-progress-container').classList.remove('hidden');
-                document.getElementById('btn-download-model').disabled = true;
-                
-                await tauriInvoke('download_model', { url: url, destPath: savePath });
-                
-                aiSettings.modelPath = savePath;
-                saveAiSettings();
-                document.getElementById('current-model-path').innerText = savePath;
-                
-                document.getElementById('download-progress-container').classList.add('hidden');
-                document.getElementById('btn-download-model').disabled = false;
-                alert('Модель успешно скачана и установлена!');
-            }
-        } catch (e) {
-            alert('Ошибка скачивания: ' + e);
-            document.getElementById('download-progress-container').classList.add('hidden');
-            document.getElementById('btn-download-model').disabled = false;
-        }
+    document.getElementById('ai-engine-select')?.addEventListener('change', (e) => {
+        aiSettings.engine = e.target.value;
+        saveAiSettings();
+    });
+
+    document.getElementById('ai-gateway-model-select')?.addEventListener('change', (e) => {
+        aiSettings.gatewayModel = e.target.value;
+        saveAiSettings();
+    });
+
+    document.getElementById('btn-refresh-gateway-models')?.addEventListener('click', () => {
+        refreshGatewayModelsSelect();
+    });
+
+    document.addEventListener('llama:models-changed', () => {
+        refreshLocalModelsSelect();
     });
 
     document.getElementById('context-slider').addEventListener('input', (e) => {
@@ -502,35 +487,87 @@ async function deleteAnyItem(id) {
 }
 
 // --- ФУНКЦИИ AI ---
-function loadAiSettings() {
-    if (aiSettings.modelPath) {
-        document.getElementById('current-model-path').innerText = aiSettings.modelPath;
+// Выбор модели — собственность хоста (плагин llama-engine ключа выбранной
+// модели не держит): список берём из getEngineConfig().models, панели
+// плагина шлют событие llama:models-changed при добавлении/удалении.
+function modelFileName(p) {
+    return String(p || '').split(/[\\/]/).pop() || String(p || '');
+}
+
+function fillModelSelect(sel, models, current, emptyLabel, labelOf) {
+    sel.innerHTML = '';
+    if (!Array.isArray(models) || models.length === 0) {
+        sel.innerHTML = `<option value="">${emptyLabel}</option>`;
+        return '';
     }
+    for (const m of models) {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.text = labelOf ? labelOf(m) : m;
+        opt.title = m;
+        sel.appendChild(opt);
+    }
+    sel.value = (current && models.includes(current)) ? current : models[0];
+    return sel.value;
+}
+
+async function refreshLocalModelsSelect() {
+    const sel = document.getElementById('ai-model-select');
+    if (!sel) return;
+    try {
+        const api = window.__TAURI__?.['llama-engine'];
+        if (!api?.getEngineConfig) {
+            throw new Error('плагин llama-engine не загрузился (vendor/llama-engine.js)');
+        }
+        const cfg = await api.getEngineConfig();
+        const models = Array.isArray(cfg?.models) ? cfg.models : [];
+        const prev = aiSettings.modelPath;
+        aiSettings.modelPath = fillModelSelect(
+            sel, models, prev,
+            'Модель не выбрана (добавь её в панели ниже)',
+            modelFileName
+        );
+        if (prev && aiSettings.modelPath !== prev) {
+            systemLog('warn', `Ранее выбранная модель недоступна, выбрана: ${aiSettings.modelPath}`);
+        }
+        saveAiSettings();
+    } catch (e) {
+        systemLog('error', 'Не удалось получить список локальных моделей: ' + e);
+        sel.innerHTML = '<option value="">Ошибка загрузки списка моделей</option>';
+    }
+}
+
+async function refreshGatewayModelsSelect() {
+    const sel = document.getElementById('ai-gateway-model-select');
+    if (!sel) return;
+    try {
+        const models = await tauriInvoke('list_gateway_models');
+        aiSettings.gatewayModel = fillModelSelect(
+            sel, models, aiSettings.gatewayModel,
+            '— список моделей шлюза пуст / шлюз не настроен —'
+        );
+        saveAiSettings();
+    } catch (e) {
+        systemLog('error', 'Не удалось получить список моделей шлюза: ' + e);
+        sel.innerHTML = '<option value="">Ошибка загрузки списка моделей шлюза</option>';
+    }
+}
+
+function loadAiSettings() {
+    aiSettings.gatewayModel = aiSettings.gatewayModel || '';
+    aiSettings.engine = aiSettings.engine || 'local';
     document.getElementById('context-slider').value = aiSettings.contextSize;
     document.getElementById('context-val').innerText = aiSettings.contextSize;
     document.getElementById('chk-timestamps').checked = aiSettings.includeTimestamps;
     document.getElementById('chk-kv-quant').checked = aiSettings.kvQuant;
+    const engineSel = document.getElementById('ai-engine-select');
+    if (engineSel) engineSel.value = aiSettings.engine;
+    refreshLocalModelsSelect();
+    refreshGatewayModelsSelect();
 }
 
 function saveAiSettings() {
     localStorage.setItem('ai_settings', JSON.stringify(aiSettings));
-}
-
-async function loadModelsList() {
-    try {
-        const res = await fetch('models.json');
-        const models = await res.json();
-        const select = document.getElementById('model-download-select');
-        select.innerHTML = '<option value="">-- Выберите модель для скачивания --</option>';
-        models.forEach(m => {
-            const opt = document.createElement('option');
-            opt.value = m.url;
-            opt.text = m.name;
-            select.appendChild(opt);
-        });
-    } catch (e) {
-        document.getElementById('model-download-select').innerHTML = '<option value="">Ошибка загрузки списка</option>';
-    }
 }
 
 function renderMarkdown(text) {
@@ -570,8 +607,15 @@ async function handleSummaryAction(itemId) {
         document.getElementById('summary-content').innerHTML = renderMarkdown(item.summaryText);
         document.getElementById('summary-modal').classList.remove('hidden');
     } else {
-        if (!aiSettings.modelPath) {
-            alert('Сначала выберите или скачайте модель в Настройках!');
+        const engine = aiSettings.engine || 'local';
+        if (engine === 'gateway') {
+            if (!aiSettings.gatewayModel) {
+                alert('Выберите модель шлюза в Настройках (поле «Модель шлюза (облако)» или кнопка ↻)!');
+                document.getElementById('gear-btn').click();
+                return;
+            }
+        } else if (!aiSettings.modelPath) {
+            alert('Сначала выберите локальную модель в Настройках (панели llama-engine ниже)!');
             document.getElementById('gear-btn').click();
             return;
         }
@@ -604,6 +648,8 @@ async function handleSummaryAction(itemId) {
         try {
             const resultText = await tauriInvoke('start_processing', {
                 modelPath: aiSettings.modelPath,
+                gatewayModel: aiSettings.gatewayModel || '',
+                engine: aiSettings.engine || 'local',
                 url: item.url,
                 includeTimestamps: aiSettings.includeTimestamps,
                 contextSize: aiSettings.contextSize,

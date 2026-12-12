@@ -115,6 +115,7 @@ let currentVisibleIds = [];
 // --- Настройки AI Саммари ---
 let aiSettings = JSON.parse(localStorage.getItem('ai_settings')) || {
     modelPath: '',
+    gatewayModel: '',
     contextSize: 24576,
     includeTimestamps: true,
     kvQuant: false
