@@ -302,7 +302,6 @@ function getMapClusterNames(filteredEntries) {
     };
     for (const n of triageUserClusters) push(n);
     for (const e of filteredEntries) push((e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER);
-    if (!seen.has(TRIAGE_DEFAULT_CLUSTER)) push(TRIAGE_DEFAULT_CLUSTER);
     return names;
 }
 
