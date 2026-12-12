@@ -214,6 +214,15 @@
             <button class="cluster-mini-btn" id="btn-triage-refresh">🔄 Обновить</button>
         </div>
     </div>
+    <!-- AI на странице (без модалки): модель — выбранная в Настройках
+         (единый список local+gateway), здесь только чекбокс переразметки.
+         Запуск — кнопка «Разметить через AI» сверху. -->
+    <div class="triage-subbar" style="border-top:1px solid #383838;">
+        <span style="color:#aaa; font-size:12px;">AI-модель: выбранная в Настройках (единый список локальных и облачных)</span>
+        <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin-left:auto;">
+            <input type="checkbox" id="triage-ai-reanalyze" style="width:auto; margin:0;"> Переразметить уже обработанные
+        </label>
+    </div>
     <div id="triage-ai-banner" class="triage-ai-banner hidden">
         <span id="triage-ai-status-text" style="font-weight:600; color:#7eb8f7; white-space:nowrap;">AI обработка…</span>
         <div class="triage-ai-progress-track">
@@ -240,41 +249,6 @@
             </div>
             <div id="triage-content-host"></div>
         </main>
-    </div>
-</div>
-
-<!-- Модалка настройки и запуска AI-разметки вкладок -->
-<div id="triage-ai-modal" class="modal hidden">
-    <div class="modal-content" style="width: 460px;">
-        <h3>🤖 AI-классификация вкладок (tabs.jsonl)</h3>
-        <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px; font-size:13px;">
-            <label>Движок:
-                <select id="triage-ai-mode" class="triage-inline-select" style="margin-top:5px;">
-                    <option value="local_gguf">Модель из списка ниже (локальная или облачная)</option>
-                    <option value="openai_api">OpenAI-совместимый API (OpenAI / OpenRouter / Ollama)</option>
-                </select>
-            </label>
-            <!-- Единый список моделей: локальные .gguf + optgroup «Облачные
-                 роутеры» (gateway:<combo>), как в Настройках и в King Orch. -->
-            <div id="triage-ai-model-fields" style="display:flex; flex-direction:column; gap:8px;">
-                <select id="triage-ai-model-select" class="triage-inline-select" style="margin-top:0;">
-                    <option value="">— список моделей пуст —</option>
-                </select>
-                <div style="color:#aaa; font-size:12px;">Облачные модели — единый шлюз cloud-routers (один запущенный процесс на King Orch и это приложение); локальные не выбраны — добавь .gguf в панелях Настроек.</div>
-            </div>
-            <div id="triage-ai-api-fields" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
-                <input type="text" id="triage-api-url" placeholder="Base URL (например https://api.openai.com/v1 или http://127.0.0.1:11434/v1)" style="margin-bottom:0;">
-                <input type="password" id="triage-api-key" placeholder="API Key (для локальной Ollama можно пустой)" style="margin-bottom:0;">
-                <input type="text" id="triage-api-model" placeholder="Модель (например gpt-4o-mini / qwen2.5:14b)" style="margin-bottom:0;">
-            </div>
-            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                <input type="checkbox" id="triage-ai-reanalyze" style="width:auto; margin:0;"> Переразметить уже обработанные (иначе только новые)
-            </label>
-        </div>
-        <div class="modal-actions">
-            <button id="btn-triage-ai-cancel" class="btn btn-danger">Отмена</button>
-            <button id="btn-triage-ai-start" class="btn">Запустить</button>
-        </div>
     </div>
 </div>
 

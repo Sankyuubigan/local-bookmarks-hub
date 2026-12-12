@@ -534,7 +534,6 @@ async function refreshLocalCatalog() {
     localModelsCatalog = Array.isArray(cfg?.models) ? cfg.models : [];
     // Перерисовать видимые единые селекты, не трогая выбор юзера.
     fillUnifiedModelSelect(document.getElementById('ai-model-select'), modelChoiceValue(aiSettings));
-    fillUnifiedModelSelect(document.getElementById('triage-ai-model-select'), triageModelChoiceValue());
 }
 
 async function refreshUnifiedModelSelect() {
@@ -552,7 +551,6 @@ async function refreshUnifiedModelSelect() {
         gatewayModelsCatalog = [];
     }
     fillUnifiedModelSelect(sel, modelChoiceValue(aiSettings));
-    fillUnifiedModelSelect(document.getElementById('triage-ai-model-select'), triageModelChoiceValue());
 }
 
 /// Рисует единый список в селект: локальные .gguf + optgroup «Облачные
