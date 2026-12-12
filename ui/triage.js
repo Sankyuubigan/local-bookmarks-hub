@@ -682,8 +682,36 @@ function setupTriageListeners() {
             }
         });
 
-        // Удаление кластера с карты (✕ в шапке острова): записи → корзина.
+        // Переименование кластера (✏️ в шапке острова): новое имя — всем записям + реестру.
         contentHost.addEventListener('click', async (e) => {
+            const renameCluster = e.target.closest('.js-rename-cluster');
+            if (renameCluster) {
+                e.stopPropagation();
+                const cname = renameCluster.dataset.cluster;
+                if (!cname || cname === TRIAGE_TRASH_NAME || cname === TRIAGE_DEFAULT_CLUSTER) return;
+                const raw = await customPrompt('Новое имя кластера:', cname);
+                if (raw === null) return;
+                const next = raw.trim();
+                if (!next || next === cname) return;
+                if (next === TRIAGE_TRASH_NAME || next === TRIAGE_DEFAULT_CLUSTER) {
+                    systemLog('error', `Имя «${next}» зарезервировано`);
+                    return;
+                }
+                const taken = new Set(triageUserClusters);
+                for (const x of triageEntries) taken.add((x.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER);
+                taken.delete(cname);
+                if (taken.has(next)) {
+                    systemLog('error', `Кластер «${next}» уже существует`);
+                    return;
+                }
+                const items = triageEntries.filter((x) => ((x.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER) === cname);
+                await moveEntriesToCluster(items, next);
+                triageUserClusters = triageUserClusters.map((n) => (n === cname ? next : n));
+                saveTriageUserClusters();
+                renderTriageAll();
+                return;
+            }
+
             const delCluster = e.target.closest('.js-delete-cluster');
             if (delCluster) {
                 e.stopPropagation();

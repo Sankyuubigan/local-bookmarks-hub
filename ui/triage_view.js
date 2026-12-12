@@ -340,7 +340,11 @@ function renderTriageClusterMap(filteredEntries) {
         const cardsHtml = items.length > 0
             ? items.map(renderMapCardHtml).join('')
             : `<div class="map-island-empty">Перетащите сюда закладки</div>`;
-        const delBtn = (clusterName === TRIAGE_TRASH_NAME || clusterName === TRIAGE_DEFAULT_CLUSTER)
+        const isDefault = clusterName === TRIAGE_TRASH_NAME || clusterName === TRIAGE_DEFAULT_CLUSTER;
+        const renameBtn = isDefault
+            ? ''
+            : `<button class="cluster-mini-btn js-rename-cluster" data-cluster="${escapeHtml(clusterName)}" title="Переименовать кластер">✏️</button>`;
+        const delBtn = isDefault
             ? ''
             : `<button class="cluster-mini-btn js-delete-cluster" data-cluster="${escapeHtml(clusterName)}" title="Удалить кластер (записи — в корзину)">✕</button>`;
         return `
@@ -348,6 +352,7 @@ function renderTriageClusterMap(filteredEntries) {
             <div class="map-island-header">
                 <span>${escapeHtml(clusterName)}</span>
                 <span class="cluster-badge">${items.length}</span>
+                ${renameBtn}
                 ${delBtn}
             </div>
             ${cardsHtml}
