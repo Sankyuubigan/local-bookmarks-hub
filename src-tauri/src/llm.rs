@@ -246,8 +246,13 @@ impl LlamaEngine {
                 clean.truncate(pos);
             }
         }
-        if let Some(pos) = clean.find("<think>") {
-            clean.truncate(pos);
+        while let Some(start) = clean.find("<think>") {
+            if let Some(rel_end) = clean[start..].find("</think>") {
+                clean.replace_range(start..start + rel_end + "</think>".len(), "");
+            } else {
+                clean.truncate(start);
+                break;
+            }
         }
         if clean.ends_with(">>><") {
             clean = clean.trim_end_matches(">>><").to_string();
