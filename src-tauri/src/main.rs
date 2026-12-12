@@ -24,6 +24,9 @@ use std::os::windows::process::CommandExt;
 pub struct AppState {
     pub cancel_flag: Arc<AtomicBool>,
     pub tabs_cancel_flag: Arc<AtomicBool>,
+    /// request_id активного gateway-запроса разметки (реестр отмены плагина):
+    /// `stop_tabs_ai` ставит ему cancel, иначе блокирующий chat не прервётся.
+    pub tabs_gateway_request_id: std::sync::Mutex<Option<String>>,
 }
 
 /// Канал в активное WebSocket-подключение расширения. Позволяет приложению
@@ -218,6 +221,7 @@ fn main() {
         .manage(AppState {
             cancel_flag: Arc::new(AtomicBool::new(false)),
             tabs_cancel_flag: Arc::new(AtomicBool::new(false)),
+            tabs_gateway_request_id: std::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             start_processing,

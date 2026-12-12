@@ -110,6 +110,13 @@ async function refreshTriageData() {
 }
 
 function scheduleTriageRefresh(immediate = false) {
+    // Во время активного AI-анализа НЕ сносим DOM: renderTriageAll пересоздаёт
+    // таблицу каждые 200 мс по tab-triage-updated и рвёт фокус/текст ввода
+    // intent/target_folder (баг спеца №5). Во время runs — только прогресс-
+    // баннер; полный рефреш при finished (и в finally runTabsAiAnalysis).
+    if (triageAiRunning && !immediate) {
+        return;
+    }
     if (triageRefreshTimer) {
         clearTimeout(triageRefreshTimer);
         triageRefreshTimer = null;
@@ -278,10 +285,14 @@ async function runTabsAiAnalysis() {
             }
         });
         await refreshTriageData();
+        const bd = res?.errorBreakdown || {};
+        const bdText = ` (транспорт: ${bd.transport || 0}, пустой length: ${bd.empty_length || 0}, парсинг JSON: ${bd.json_parse || 0})`;
+        const batchesText = res?.batches ? ` Запросов к модели: ${res.batches}` : '';
         if (res && res.errors > 0) {
-            alert(`AI-анализ завершён. Обработано: ${res.processed}, ошибок: ${res.errors}.\nПоследняя ошибка: ${res.lastError}`);
+            systemLog('warn', `AI-разметка: обработано ${res.processed}, ошибок ${res.errors}${bdText}.${batchesText} Последняя ошибка: ${res.lastError}`);
+            alert(`AI-анализ завершён. Обработано: ${res.processed}, ошибок: ${res.errors}.\nРазбивка по причинам:${bdText}\nПоследняя ошибка: ${res.lastError}`);
         } else {
-            showExportStatus(`✓ AI разметил: ${res?.processed || 0}`);
+            showExportStatus(`✓ AI разметил: ${res?.processed || 0}${batchesText}`);
         }
     } catch (e) {
         const msg = String(e);

@@ -49,6 +49,62 @@ pub async fn list_models(app: &AppHandle) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Одна генерация через единый шлюз — content-only вариант для машинных
+/// JSON-задач: плагин не примешивает reasoning к контенту, пустой `length`
+/// приходит Err с маркером `[cloud_length_no_content]`, отмена — по
+/// `cancel_flag` (реестр плагина по `request_id`, поллинг в стриме).
+/// `reasoning_effort` пробрасывается провайдеру как есть; `None` — поля в
+/// запросе нет (поддержка effort различается у провайдеров).
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_cancellable(
+    app: &AppHandle,
+    model: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    max_tokens: u32,
+    temperature: f32,
+    reasoning_effort: Option<serde_json::Value>,
+    request_id: &str,
+    verb: &str,
+) -> Result<String, String> {
+    if model.trim().is_empty() {
+        return Err("Модель шлюза не выбрана. Выберите её в Настройках.".to_string());
+    }
+    ensure_started(app).await?;
+    let messages = vec![
+        plugin_cloud_routers::router::ChatMessage {
+            role: "system".to_string(),
+            content: json!(system_prompt),
+            tool_calls: None,
+            tool_call_id: None,
+        },
+        plugin_cloud_routers::router::ChatMessage {
+            role: "user".to_string(),
+            content: json!(user_prompt),
+            tool_calls: None,
+            tool_call_id: None,
+        },
+    ];
+    plugin_cloud_routers::commands::chat_completion_content(
+        app.clone(),
+        ROUTER.to_string(),
+        model.to_string(),
+        messages,
+        Some(max_tokens),
+        Some(temperature),
+        reasoning_effort,
+        Some(request_id.to_string()),
+    )
+    .await
+    .map_err(|e| format!("{verb}: {e}"))
+}
+
+/// Отменить активный content-only запрос шлюза по id (см. `chat_cancellable`).
+pub async fn cancel_chat(app: &AppHandle, request_id: &str) -> Result<(), String> {
+    let _ = app;
+    plugin_cloud_routers::commands::cancel_chat_completion(request_id.to_string())
+}
+
 /// Одна генерация через единый шлюз. Плагин сам гарантирует старт процесса
 /// (lazy start в chat_completion) — но вызываем ensure_started явно, чтобы
 /// ошибка «шлюз не установлен» была честной и на русском до первой генерации.

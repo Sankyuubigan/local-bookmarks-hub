@@ -286,6 +286,28 @@ pub fn save_entries(app: &AppHandle, entries: &[TabEntry]) -> Result<(), String>
     write_entries_unlocked(&path, entries)
 }
 
+/// Атомарное «перечитать под локом → изменить → записать» для шагов, чьё
+/// решение модель приняла ДО долгого сетевого запроса (кластерный mapping):
+/// перечитывание ПОСЛЕ ответа LLM гарантирует, что правки пользователя,
+/// внесённые за время запроса, не затираются снимком, устаревшим на момент
+/// его отправки. Возвращает (изменено_записей, всего_записей).
+pub fn mutate_entries_locked<F>(app: &AppHandle, mutate: F) -> Result<(usize, usize), String>
+where
+    F: FnOnce(&mut Vec<TabEntry>) -> usize,
+{
+    let path = resolve_tabs_jsonl_path(app)?;
+    let _guard = JSONL_LOCK
+        .lock()
+        .map_err(|_| "Блокировка JSONL повреждена".to_string())?;
+    let mut entries = read_entries_unlocked(&path)?;
+    let total = entries.len();
+    let changed = mutate(&mut entries);
+    if changed > 0 {
+        write_entries_unlocked(&path, &entries)?;
+    }
+    Ok((changed, total))
+}
+
 pub fn upsert_entries_batch(app: &AppHandle, incoming: Vec<TabEntry>) -> Result<usize, String> {
     let path = resolve_tabs_jsonl_path(app)?;
     let _guard = JSONL_LOCK
