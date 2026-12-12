@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <title>LocalBookmarksHub</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="triage.css">
 </head>
 <body>
 
@@ -41,12 +42,14 @@
     <p style="color: #aaa; margin-bottom: 30px;">Выберите существующую базу данных или создайте новую для начала работы.</p>
     <button class="btn" id="btn-welcome-open" style="width: 300px; padding: 15px; font-size: 16px; margin-bottom: 15px;">📂 Открыть БД (.json)</button>
     <button class="btn" id="btn-welcome-create" style="width: 300px; padding: 15px; font-size: 16px; background: #2ea043; color: white; margin-bottom: 15px;">📄 Создать новую БД</button>
+    <button class="btn" id="btn-welcome-triage" style="width: 300px; padding: 15px; font-size: 16px; background: #7c4dff; color: white; margin-bottom: 15px;">🗂️ Разбор вкладок (tabs.jsonl)</button>
     <button class="btn hidden" id="btn-welcome-cancel" style="width: 300px; padding: 15px; font-size: 16px; background: #444; color: white;">Отмена</button>
 </div>
 
 <div id="sidebar" class="hidden">
     <h2 style="margin-top: 0;">Мои Закладки</h2>
     <div id="controls">
+        <button class="btn" id="btn-open-triage" style="background: #7c4dff; color: white;">🗂️ Разбор вкладок <span id="triage-sidebar-badge"></span></button>
         <button class="btn" id="btn-import-json">📥 Импорт (JSON)</button>
         <button class="btn" id="btn-change-db" style="background: #444;">🔄 Сменить БД</button>
         <div id="export-section">
@@ -163,6 +166,107 @@
     </div>
 </div>
 
+<!-- Новая страница: Разбор вкладок (Tab Triage) -->
+<div id="tab-triage-page" class="hidden">
+    <div class="triage-topbar">
+        <div class="triage-topbar-left">
+            <button class="triage-btn" id="btn-triage-back">← Назад</button>
+            <h2 style="margin: 0; font-size: 18px;">🗂️ Разбор вкладок</h2>
+            <span id="triage-header-stats" style="font-size: 13px; color: #aaa;">Всего: 0</span>
+        </div>
+        <div class="triage-topbar-right">
+            <button class="triage-btn active" id="btn-triage-view-table">📋 Таблица по кластерам</button>
+            <button class="triage-btn" id="btn-triage-view-map">🗺️ Карта кластеров</button>
+            <button class="triage-btn accent" id="btn-triage-run-ai">🤖 Разметить через AI</button>
+            <button class="triage-btn success" id="btn-triage-push-keep">📥 Сохранить Keep в БД</button>
+        </div>
+    </div>
+    <div class="triage-subbar">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+            <span>Файл JSONL:</span>
+            <span class="triage-jsonl-path" id="triage-jsonl-path-display">tabs.jsonl</span>
+        </div>
+        <div style="display:flex; gap:6px;">
+            <button class="cluster-mini-btn" id="btn-triage-change-jsonl">📂 Сменить .jsonl</button>
+            <button class="cluster-mini-btn" id="btn-triage-import-jsonl">📥 Импорт .jsonl</button>
+            <button class="cluster-mini-btn" id="btn-triage-export-jsonl">💾 Экспорт копии</button>
+            <button class="cluster-mini-btn" id="btn-triage-refresh">🔄 Обновить</button>
+        </div>
+    </div>
+    <div id="triage-ai-banner" class="triage-ai-banner hidden">
+        <span id="triage-ai-status-text" style="font-weight:600; color:#7eb8f7; white-space:nowrap;">AI обработка…</span>
+        <div class="triage-ai-progress-track">
+            <div id="triage-ai-progress-fill" class="triage-ai-progress-fill" style="width: 0%;"></div>
+        </div>
+        <button class="triage-btn danger" id="btn-triage-ai-stop" style="padding:4px 10px;">⏹ Отмена</button>
+    </div>
+    <div class="triage-body">
+        <aside class="triage-facets">
+            <input type="text" id="triage-search-input" class="triage-search" placeholder="Поиск по названию, тексту, тегам…">
+            <div id="triage-facets-content" style="display:flex; flex-direction:column; gap:14px;"></div>
+        </aside>
+        <main class="triage-main">
+            <div id="triage-bulk-bar" class="triage-bulk-bar hidden">
+                <span id="triage-bulk-count" style="font-weight:700; color:#3ea6ff;">Выбрано: 0</span>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button class="cluster-mini-btn" id="btn-triage-bulk-keep" style="color:#56d364;">Keep</button>
+                    <button class="cluster-mini-btn" id="btn-triage-bulk-later" style="color:#e3b341;">Later</button>
+                    <button class="cluster-mini-btn" id="btn-triage-bulk-drop" style="color:#ff7b72;">Drop</button>
+                    <button class="cluster-mini-btn" id="btn-triage-bulk-push" style="color:#7ee787;">📥 В БД</button>
+                    <button class="cluster-mini-btn" id="btn-triage-bulk-delete" style="color:#ff5555;">🗑️ Удалить из JSONL</button>
+                    <button class="cluster-mini-btn" id="btn-triage-bulk-clear">Снять</button>
+                </div>
+            </div>
+            <div id="triage-content-host"></div>
+        </main>
+    </div>
+</div>
+
+<!-- Модалка настройки и запуска AI-разметки вкладок -->
+<div id="triage-ai-modal" class="modal hidden">
+    <div class="modal-content" style="width: 460px;">
+        <h3>🤖 AI-классификация вкладок (tabs.jsonl)</h3>
+        <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px; font-size:13px;">
+            <label>Движок:
+                <select id="triage-ai-mode" class="triage-inline-select" style="margin-top:5px;">
+                    <option value="local_gguf">Локальная .gguf модель (LlamaEngine из Настроек)</option>
+                    <option value="openai_api">OpenAI-совместимый API (OpenAI / OpenRouter / Ollama)</option>
+                </select>
+            </label>
+            <div id="triage-ai-local-hint" style="padding:8px 10px; background:#151515; border:1px solid #333; border-radius:4px; color:#aaa; font-size:12px;"></div>
+            <div id="triage-ai-api-fields" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+                <input type="text" id="triage-api-url" placeholder="Base URL (например https://api.openai.com/v1 или http://127.0.0.1:11434/v1)" style="margin-bottom:0;">
+                <input type="password" id="triage-api-key" placeholder="API Key (для локальной Ollama можно пустой)" style="margin-bottom:0;">
+                <input type="text" id="triage-api-model" placeholder="Модель (например gpt-4o-mini / qwen2.5:14b)" style="margin-bottom:0;">
+            </div>
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                <input type="checkbox" id="triage-ai-reanalyze" style="width:auto; margin:0;"> Переразметить уже обработанные (иначе только новые)
+            </label>
+        </div>
+        <div class="modal-actions">
+            <button id="btn-triage-ai-cancel" class="btn btn-danger">Отмена</button>
+            <button id="btn-triage-ai-start" class="btn">Запустить</button>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка просмотра полного извлечённого текста страницы -->
+<div id="triage-raw-modal" class="modal hidden">
+    <div class="modal-content" style="width: 760px; max-width: 92vw; max-height: 82vh; display:flex; flex-direction:column;">
+        <h3 id="triage-raw-title" style="margin-bottom:6px;">Текст страницы</h3>
+        <div id="triage-raw-url" style="font-size:12px; color:#7eb8f7; margin-bottom:12px; word-break:break-all;"></div>
+        <pre id="triage-raw-body" style="flex:1; overflow:auto; white-space:pre-wrap; background:#0f0f0f; border:1px solid #333; padding:12px; border-radius:6px; font-size:12px; color:#d4d4d4; margin:0 0 14px 0;"></pre>
+        <div class="modal-actions">
+            <button id="btn-triage-raw-close" class="btn">Закрыть</button>
+        </div>
+    </div>
+</div>
+
+<div id="triage-thumb-zoom" class="hidden">
+    <img id="triage-zoom-img" src="" alt="">
+    <div class="zoom-cap" id="triage-zoom-cap"></div>
+</div>
+
 <div id="prompt-modal" class="modal hidden">
     <div class="modal-content">
         <h3 id="prompt-title">Введите значение</h3>
@@ -196,6 +300,8 @@
 <script src="storage.js"></script>
 <script src="render.js"></script>
 <script src="actions.js"></script>
+<script src="triage_view.js"></script>
+<script src="triage.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

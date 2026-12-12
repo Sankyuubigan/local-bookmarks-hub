@@ -44,8 +44,10 @@ async function loadData() {
 }
 
 function showMainUI() {
+    window.isTriageViewActive = false;
     document.getElementById('welcome-screen').classList.add('hidden');
     document.getElementById('settings-panel').classList.add('hidden');
+    document.getElementById('tab-triage-page')?.classList.add('hidden');
     document.getElementById('sidebar').classList.remove('hidden');
     document.getElementById('main-content').classList.remove('hidden');
     document.getElementById('folder-path').textContent = currentFilePath || 'Локальное хранилище';
@@ -71,10 +73,12 @@ function showMainUI() {
 }
 
 function showWelcomeScreen() {
+    window.isTriageViewActive = false;
     document.getElementById('welcome-screen').classList.remove('hidden');
     document.getElementById('sidebar').classList.add('hidden');
     document.getElementById('main-content').classList.add('hidden');
     document.getElementById('settings-panel').classList.add('hidden');
+    document.getElementById('tab-triage-page')?.classList.add('hidden');
     
     if (currentFilePath) {
         document.getElementById('btn-welcome-cancel').classList.remove('hidden');

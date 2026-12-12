@@ -7,6 +7,14 @@ const emptyMessage = document.getElementById('empty-message');
 const clearBtn = document.getElementById('clear-btn');
 const grabCookiesBtn = document.getElementById('grab-cookies-btn');
 const cookiesStatus = document.getElementById('cookies-status');
+const collectTabsBtn = document.getElementById('collect-tabs-btn');
+const chkAllWindows = document.getElementById('chk-all-windows');
+const chkCaptureShots = document.getElementById('chk-capture-shots');
+const triageStatus = document.getElementById('triage-status');
+const downloadJsonlBtn = document.getElementById('download-jsonl-btn');
+
+const TRIAGE_STATE_KEY = 'lastTriageState';
+const OFFLINE_JSONL_KEY = 'offlineTriageJsonl';
 
 // Получить очередь из хранилища
 function getQueue() {
@@ -200,7 +208,64 @@ grabCookiesBtn.addEventListener('click', () => {
     });
 });
 
+function applyTriageUiState(state) {
+    if (!state) return;
+    triageStatus.className = 'triage-status ' + (state.level || '');
+    triageStatus.textContent = state.message || '';
+    collectTabsBtn.disabled = !!state.running;
+    chrome.storage.local.get(OFFLINE_JSONL_KEY, (res) => {
+        const hasOffline = !!(res[OFFLINE_JSONL_KEY] && res[OFFLINE_JSONL_KEY].length > 0);
+        downloadJsonlBtn.classList.toggle('hidden', !hasOffline);
+    });
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[TRIAGE_STATE_KEY]) {
+        applyTriageUiState(changes[TRIAGE_STATE_KEY].newValue);
+    }
+});
+
+collectTabsBtn.addEventListener('click', () => {
+    collectTabsBtn.disabled = true;
+    downloadJsonlBtn.classList.add('hidden');
+    triageStatus.className = 'triage-status';
+    triageStatus.textContent = 'Сканирую открытые вкладки…';
+
+    chrome.runtime.sendMessage({
+        type: 'COLLECT_ALL_TABS',
+        allWindows: chkAllWindows.checked,
+        captureScreenshots: chkCaptureShots.checked
+    }, (res) => {
+        collectTabsBtn.disabled = false;
+        if (chrome.runtime.lastError) {
+            // Popup мог закрыться или переподключиться: состояние восстановится через storage
+            return;
+        }
+        if (!res) return;
+        applyTriageUiState(res);
+    });
+});
+
+downloadJsonlBtn.addEventListener('click', () => {
+    chrome.storage.local.get(OFFLINE_JSONL_KEY, (res) => {
+        const text = res[OFFLINE_JSONL_KEY] || '';
+        if (!text) return;
+        const blob = new Blob([text], { type: 'application/x-ndjson;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `tabs_export_${Date.now()}.jsonl`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+});
+
 // Инициализация при загрузке
 document.addEventListener('DOMContentLoaded', () => {
     renderQueue();
+    chrome.storage.local.get(TRIAGE_STATE_KEY, (res) => {
+        if (res[TRIAGE_STATE_KEY]) applyTriageUiState(res[TRIAGE_STATE_KEY]);
+    });
 });

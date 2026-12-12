@@ -49,6 +49,7 @@ function setupEventListeners() {
             document.getElementById('main-content').classList.add('hidden');
             document.getElementById('welcome-screen').classList.add('hidden');
             document.getElementById('sidebar').classList.add('hidden');
+            document.getElementById('tab-triage-page')?.classList.add('hidden');
             settingsPanel.classList.remove('hidden');
 
             if (isTauri) {
@@ -64,7 +65,9 @@ function setupEventListeners() {
             }
         } else {
             settingsPanel.classList.add('hidden');
-            if (currentFilePath) {
+            if (window.isTriageViewActive && typeof openTriagePage === 'function') {
+                openTriagePage();
+            } else if (currentFilePath) {
                 showMainUI();
             } else {
                 showWelcomeScreen();
@@ -74,7 +77,9 @@ function setupEventListeners() {
 
     document.getElementById('btn-close-logs').addEventListener('click', () => {
         document.getElementById('settings-panel').classList.add('hidden');
-        if (currentFilePath) {
+        if (window.isTriageViewActive && typeof openTriagePage === 'function') {
+            openTriagePage();
+        } else if (currentFilePath) {
             showMainUI();
         } else {
             showWelcomeScreen();

@@ -351,6 +351,341 @@ function showNotification(title, message, isSuccess = true) {
 
 // === ОБРАБОТЧИКИ СООБЩЕНИЙ И КОНТЕКСТНОГО МЕНЮ ===
 
+const TRIAGE_STATE_KEY = 'lastTriageState';
+const OFFLINE_JSONL_KEY = 'offlineTriageJsonl';
+
+function detectBrowserName() {
+    const ua = navigator.userAgent || '';
+    if (ua.includes('Edg/')) return 'Edge';
+    if (ua.includes('YaBrowser/')) return 'Yandex';
+    if (ua.includes('OPR/')) return 'Opera';
+    if (ua.includes('Vivaldi/')) return 'Vivaldi';
+    if (ua.includes('Brave')) return 'Brave';
+    return 'Chrome';
+}
+
+function extractPageSnapshot() {
+    const getMeta = (selectors) => {
+        for (const sel of selectors) {
+            const el = document.querySelector(sel);
+            const val = el?.getAttribute('content') || el?.getAttribute('href');
+            if (val && val.trim()) return val.trim();
+        }
+        return '';
+    };
+
+    const canonicalUrl = getMeta(['link[rel="canonical"]']) || location.href;
+    const ogImage = getMeta([
+        'meta[property="og:image"]',
+        'meta[property="og:image:secure_url"]',
+        'meta[name="twitter:image"]',
+        'meta[name="twitter:image:src"]'
+    ]);
+    const description = getMeta([
+        'meta[property="og:description"]',
+        'meta[name="description"]',
+        'meta[name="twitter:description"]'
+    ]);
+    // let (не const): ниже сбрасываем при обнаружении устаревших SPA-метатегов
+    let metaDescription = description;
+    const h1 = document.querySelector('h1')?.innerText?.trim() || '';
+
+    const root = document.querySelector('article, main, [role="main"], .markdown-body, #content') || document.body;
+    let rawText = (root?.innerText || document.body?.innerText || '')
+        .replace(/\n{3,}/g, '\n\n')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim();
+
+    if (rawText.length > 8000) {
+        rawText = rawText.slice(0, 8000);
+    }
+
+    let fallbackImg = '';
+    if (!ogImage) {
+        const imgs = Array.from(document.querySelectorAll('img'));
+        for (const img of imgs) {
+            const rect = img.getBoundingClientRect();
+            const src = img.currentSrc || img.src || '';
+            if (src.startsWith('http') && rect.width >= 160 && rect.height >= 90) {
+                fallbackImg = src;
+                break;
+            }
+        }
+    }
+
+    let resolvedPreview = ogImage || fallbackImg || '';
+    if (resolvedPreview && !resolvedPreview.startsWith('http') && !resolvedPreview.startsWith('data:')) {
+        try {
+            resolvedPreview = new URL(resolvedPreview, location.href).href;
+        } catch (_) {}
+    }
+
+    // SPA-страж: на одностраничных сайтах (YouTube и т.п.) мета-теги в DOM могут
+    // отставать от текущего URL — навигация без перезагрузки, а в фоновой вкладке
+    // рендер заморожен. Чужие og:image/og:description выбрасываем: лучше пусто
+    // (Rust/gui покажут favicon), чем картинка и текст от другого видео/страницы.
+    try {
+        const host = location.hostname.replace(/^www\./, '');
+        const ytId = host === 'youtube.com' || host === 'm.youtube.com'
+            ? new URLSearchParams(location.search).get('v')
+                || /^\/shorts\/([\w-]{6,20})/.exec(location.pathname)?.[1]
+                || /^\/live\/([\w-]{6,20})/.exec(location.pathname)?.[1]
+                || ''
+            : host === 'youtu.be'
+                ? (location.pathname.split('/')[1] || '')
+                : '';
+        if (ytId) {
+            if (resolvedPreview && !resolvedPreview.includes(`/vi/${ytId}/`)) {
+                resolvedPreview = '';
+                metaDescription = '';
+            }
+        } else {
+            const ogUrl = getMeta(['meta[property="og:url"]']);
+            if (ogUrl) {
+                const og = new URL(ogUrl, location.href);
+                const sameHost = og.hostname.replace(/^www\./, '') === host;
+                const ogPath = og.pathname.replace(/\/$/, '');
+                const curPath = location.pathname.replace(/\/$/, '');
+                if (sameHost && ogPath && curPath && ogPath !== curPath) {
+                    resolvedPreview = resolvedPreview === ogImage ? '' : resolvedPreview;
+                    metaDescription = '';
+                }
+            }
+        }
+    } catch (_) {}
+
+    return {
+        canonical_url: canonicalUrl,
+        description: metaDescription.slice(0, 500),
+        h1: h1.slice(0, 200),
+        og_image: resolvedPreview,
+        raw_text: rawText
+    };
+}
+
+async function captureCompressedThumbnail(windowId) {
+    try {
+        const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 75 });
+        const resp = await fetch(dataUrl);
+        const blob = await resp.blob();
+        const bitmap = await createImageBitmap(blob);
+        const targetW = 240;
+        const targetH = Math.max(90, Math.round((bitmap.height / bitmap.width) * targetW));
+        const canvas = new OffscreenCanvas(targetW, targetH);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+        bitmap.close();
+        const outBlob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.68 });
+        const buf = await outBlob.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        return 'data:image/jpeg;base64,' + btoa(binary);
+    } catch (e) {
+        return '';
+    }
+}
+
+async function waitForTabComplete(tabId, timeoutMs = 3500) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+        try {
+            const t = await chrome.tabs.get(tabId);
+            if (t.status === 'complete' && !t.discarded) return true;
+        } catch (_) {
+            return false;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+}
+
+async function setTriageState(state) {
+    try {
+        await chrome.storage.local.set({ [TRIAGE_STATE_KEY]: state });
+    } catch (_) {}
+}
+
+function isInternalBrowserUrl(url) {
+    if (!url) return true;
+    return (
+        url.startsWith('chrome://') ||
+        url.startsWith('edge://') ||
+        url.startsWith('brave://') ||
+        url.startsWith('vivaldi://') ||
+        url.startsWith('opera://') ||
+        url.startsWith('chrome-extension://') ||
+        url.startsWith('devtools://') ||
+        url.startsWith('about:')
+    );
+}
+
+async function collectAllTabsFromBrowser({ allWindows = true, captureScreenshots = false } = {}) {
+    await setTriageState({ running: true, level: '', message: 'Подготовка списка вкладок…' });
+
+    const query = allWindows ? {} : { currentWindow: true };
+    const allTabs = await chrome.tabs.query(query);
+    const tabs = allTabs.filter((t) => !isInternalBrowserUrl(t.url));
+    const skipped = allTabs.length - tabs.length;
+
+    if (tabs.length === 0) {
+        const res = {
+            running: false,
+            level: 'warn',
+            message: `Не найдено веб-вкладок (пропущено системных: ${skipped}).`
+        };
+        await setTriageState(res);
+        return res;
+    }
+
+    const browserName = detectBrowserName();
+    const connected = await waitForTauri(2500);
+    const batchId = 'batch_' + Date.now();
+
+    // Запоминаем активные вкладки в каждом окне, чтобы вернуть фокус после скриншотов
+    const origActiveByWin = {};
+    for (const t of allTabs) {
+        if (t.active) origActiveByWin[t.windowId] = t.id;
+    }
+
+    if (connected) {
+        await chrome.storage.local.remove(OFFLINE_JSONL_KEY);
+        tauriSocket.send(JSON.stringify({
+            type: 'tab_triage_batch_start',
+            batchId,
+            browserName,
+            version: chrome.runtime.getManifest().version,
+            total: tabs.length
+        }));
+    }
+
+    const collectedEntries = [];
+    let domOk = 0;
+    let shotsOk = 0;
+
+    for (let i = 0; i < tabs.length; i++) {
+        const tab = tabs[i];
+        await setTriageState({
+            running: true,
+            level: '',
+            message: `Сбор ${i + 1} / ${tabs.length}: ${(tab.title || tab.url).slice(0, 40)}`
+        });
+
+        let domain = '';
+        try {
+            domain = new URL(tab.url).hostname.replace(/^www\./, '');
+        } catch (_) {}
+
+        let snapshot = null;
+        let screenshotImg = '';
+        const isHttp = tab.url.startsWith('http://') || tab.url.startsWith('https://');
+
+        if (captureScreenshots && isHttp) {
+            try {
+                await chrome.tabs.update(tab.id, { active: true });
+                await waitForTabComplete(tab.id, 3000);
+                // Перерисовка после активации: без неё captureVisibleTab может снять
+                // кадр предыдущей активной вкладки (тот же класс бага, что и og).
+                await new Promise((resolve) => {
+                    requestAnimationFrame(() => requestAnimationFrame(resolve));
+                }).catch(() => {});
+                await new Promise((r) => setTimeout(r, 350));
+                screenshotImg = await captureCompressedThumbnail(tab.windowId);
+                if (screenshotImg) shotsOk++;
+            } catch (_) {}
+        } else if (tab.active && isHttp) {
+            // Активная вкладка уже отрисована — берем миниатюру без переключений
+            screenshotImg = await captureCompressedThumbnail(tab.windowId);
+            if (screenshotImg) shotsOk++;
+        }
+
+        const updatedTab = captureScreenshots ? await chrome.tabs.get(tab.id).catch(() => tab) : tab;
+        if (isHttp && !updatedTab.discarded) {
+            try {
+                const res = await chrome.scripting.executeScript({
+                    target: { tabId: tab.id },
+                    func: extractPageSnapshot
+                });
+                if (res && res[0] && res[0].result) {
+                    snapshot = res[0].result;
+                    if (snapshot.raw_text) domOk++;
+                }
+            } catch (_) {}
+        }
+
+        const item = {
+            url: tab.url,
+            canonical_url: snapshot?.canonical_url || tab.url,
+            domain,
+            title: tab.title || snapshot?.h1 || tab.url,
+            description: snapshot?.description || '',
+            h1: snapshot?.h1 || '',
+            favicon: tab.favIconUrl || '',
+            preview_img: snapshot?.og_image || '',
+            screenshot_img: screenshotImg,
+            last_accessed: tab.lastAccessed ? new Date(tab.lastAccessed).toISOString() : null,
+            captured_at: new Date().toISOString(),
+            browser_window: `${browserName} #${tab.windowId}`,
+            tab_index: typeof tab.index === 'number' ? tab.index : null,
+            discarded: Boolean(updatedTab.discarded),
+            fetch_status: snapshot && snapshot.raw_text ? 'dom_ok' : (updatedTab.discarded ? 'sleeping_pending' : 'metadata_only'),
+            raw_text: snapshot?.raw_text || ''
+        };
+
+        collectedEntries.push(item);
+
+        if (connected && tauriSocket && tauriSocket.readyState === WebSocket.OPEN) {
+            tauriSocket.send(JSON.stringify({
+                type: 'tab_triage_item',
+                batchId,
+                item
+            }));
+        }
+    }
+
+    if (captureScreenshots) {
+        for (const winId of Object.keys(origActiveByWin)) {
+            try {
+                await chrome.tabs.update(origActiveByWin[winId], { active: true });
+            } catch (_) {}
+        }
+    }
+
+    if (connected && tauriSocket && tauriSocket.readyState === WebSocket.OPEN) {
+        tauriSocket.send(JSON.stringify({
+            type: 'tab_triage_batch_end',
+            batchId,
+            browserName,
+            total: collectedEntries.length,
+            domOk,
+            shotsOk,
+            skipped
+        }));
+        const finalState = {
+            running: false,
+            level: 'ok',
+            message: `Отправлено ${collectedEntries.length} вкладок (DOM: ${domOk}, превью: ${shotsOk}, системных пропущено: ${skipped}). Спящие вкладки Tauri догрузит сам.`
+        };
+        await setTriageState(finalState);
+        showNotification('Вкладки отправлены', `${browserName}: ${collectedEntries.length} шт.`, true);
+        return finalState;
+    } else {
+        // Приложение закрыто — сохраняем в storage, чтобы пользователь мог скачать .jsonl
+        const jsonlText = collectedEntries.map((e) => JSON.stringify(e)).join('\n') + '\n';
+        await chrome.storage.local.set({ [OFFLINE_JSONL_KEY]: jsonlText });
+        const offlineState = {
+            running: false,
+            level: 'warn',
+            message: `Tauri не запущен. Собрано ${collectedEntries.length} вкладок (DOM: ${domOk}) — нажми «Скачать tabs.jsonl» ниже.`
+        };
+        await setTriageState(offlineState);
+        return offlineState;
+    }
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "SET_CONTEXT_DATA") { lastContextData = msg.data; return; }
     if (msg.type === "CLEAR_CONTEXT_DATA") { lastContextData = null; return; }
@@ -359,6 +694,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             .then(sendResponse)
             .catch((e) => sendResponse({ ok: false, error: String(e) }));
         return true; // асинхронный ответ popup
+    }
+    if (msg.type === "COLLECT_ALL_TABS") {
+        collectAllTabsFromBrowser({
+            allWindows: msg.allWindows !== false,
+            captureScreenshots: !!msg.captureScreenshots
+        })
+            .then(sendResponse)
+            .catch(async (e) => {
+                const errState = { running: false, level: 'err', message: `Ошибка сбора: ${String(e)}` };
+                await setTriageState(errState);
+                sendResponse(errState);
+            });
+        return true;
     }
 });
 

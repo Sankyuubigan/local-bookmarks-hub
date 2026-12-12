@@ -6,6 +6,8 @@ mod processor;
 mod downloader;
 mod llamacpp_installer;
 mod db_file;
+mod tabs_triage;
+mod tabs_ai;
 
 use futures_util::{SinkExt, StreamExt};
 use tauri::{AppHandle, Emitter, Manager};
@@ -22,6 +24,7 @@ use std::os::windows::process::CommandExt;
 
 pub struct AppState {
     pub cancel_flag: Arc<AtomicBool>,
+    pub tabs_cancel_flag: Arc<AtomicBool>,
 }
 
 /// Канал в активное WebSocket-подключение расширения. Позволяет приложению
@@ -193,6 +196,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             cancel_flag: Arc::new(AtomicBool::new(false)),
+            tabs_cancel_flag: Arc::new(AtomicBool::new(false)),
         })
         .invoke_handler(tauri::generate_handler![
             start_processing,
@@ -204,7 +208,17 @@ fn main() {
             db_file::write_text_file,
             db_file::get_last_db_path,
             db_file::set_last_db_path,
-            request_youtube_cookies
+            request_youtube_cookies,
+            tabs_triage::get_tabs_jsonl_path,
+            tabs_triage::set_tabs_jsonl_path,
+            tabs_triage::load_tabs_jsonl,
+            tabs_triage::save_tabs_jsonl,
+            tabs_triage::update_tab_entry,
+            tabs_triage::delete_tab_entries,
+            tabs_triage::import_tabs_jsonl_file,
+            tabs_triage::export_tabs_jsonl_copy,
+            tabs_ai::analyze_tabs_ai,
+            tabs_ai::stop_tabs_ai
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -304,6 +318,24 @@ fn main() {
                                                             }
                                                         }
                                                     });
+                                                    continue;
+                                                }
+                                                if parsed["type"] == "tab_triage_batch_start" {
+                                                    let ext_ver = parsed["version"].as_str().unwrap_or("");
+                                                    maybe_reload_extension(&app_handle_clone, ext_ver);
+                                                    let _ = app_handle_clone.emit("tab-triage-batch-start", parsed.clone());
+                                                    continue;
+                                                }
+                                                if parsed["type"] == "tab_triage_item" {
+                                                    let app_handle_tab = app_handle_clone.clone();
+                                                    let item_val = parsed["item"].clone();
+                                                    tauri::async_runtime::spawn(async move {
+                                                        tabs_triage::ingest_tab_from_extension(app_handle_tab, item_val).await;
+                                                    });
+                                                    continue;
+                                                }
+                                                if parsed["type"] == "tab_triage_batch_end" {
+                                                    let _ = app_handle_clone.emit("tab-triage-batch-done", parsed.clone());
                                                     continue;
                                                 }
                                             }

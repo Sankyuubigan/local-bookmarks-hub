@@ -188,6 +188,71 @@
         .cookies-status.warn { color: #ff9800; }
         .cookies-status.err { color: #e53935; }
 
+        .triage-block {
+            padding: 10px 12px;
+            background: #20232a;
+            border: 1px solid #353b48;
+            border-radius: 8px;
+            margin-bottom: 12px;
+        }
+
+        .triage-btn {
+            width: 100%;
+            padding: 9px 12px;
+            background: #3ea6ff;
+            border: none;
+            border-radius: 6px;
+            color: #0f0f0f;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .triage-btn:hover { background: #65b8ff; }
+        .triage-btn:disabled { opacity: .6; cursor: default; }
+
+        .triage-opts {
+            margin-top: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            font-size: 11px;
+            color: #bbb;
+        }
+
+        .triage-opts label {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+        }
+
+        .triage-status {
+            margin-top: 7px;
+            font-size: 11px;
+            line-height: 1.4;
+            color: #999;
+        }
+
+        .triage-status.ok { color: #4caf50; }
+        .triage-status.warn { color: #ff9800; }
+        .triage-status.err { color: #e53935; }
+
+        .triage-download-btn {
+            margin-top: 6px;
+            width: 100%;
+            padding: 6px 10px;
+            background: #333;
+            border: 1px solid #555;
+            border-radius: 5px;
+            color: #fff;
+            font-size: 12px;
+            cursor: pointer;
+        }
+
+        .triage-download-btn.hidden { display: none; }
+
         .clear-btn {
             width: 100%;
             padding: 10px 16px;
@@ -232,6 +297,16 @@
     <div class="header">
         <h1>Очередь закладок</h1>
         <span class="count-badge" id="count-badge">0</span>
+    </div>
+
+    <div class="triage-block">
+        <button class="triage-btn" id="collect-tabs-btn">🗂️ Собрать вкладки в Tauri (JSONL)</button>
+        <div class="triage-opts">
+            <label><input type="checkbox" id="chk-all-windows" checked> Все окна этого браузера</label>
+            <label><input type="checkbox" id="chk-capture-shots"> Снять скриншоты вкладок (будет перебирать вкладки)</label>
+        </div>
+        <div class="triage-status" id="triage-status"></div>
+        <button class="triage-download-btn hidden" id="download-jsonl-btn">💾 Скачать tabs.jsonl (приложение оффлайн)</button>
     </div>
 
     <div class="queue-container" id="queue-list">
