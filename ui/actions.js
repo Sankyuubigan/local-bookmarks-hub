@@ -561,7 +561,10 @@ async function refreshUnifiedModelSelect() {
 /// значение селекта ('' если выбрать нечего).
 function fillUnifiedModelSelect(sel, current) {
     if (!sel) return '';
-    const captured = sel.value || current || '';
+    // Сохранённый выбор из настроек важнее DOM: после старта DOM показывает
+    // первую локальную опцию (браузерный дефолт), и брать sel.value первым
+    // означало бы потерю сохранённой облачной модели.
+    const captured = current || sel.value || '';
     sel.innerHTML = '';
 
     const locals = Array.isArray(localModelsCatalog) ? localModelsCatalog : [];
@@ -593,9 +596,19 @@ function fillUnifiedModelSelect(sel, current) {
         return captured;
     }
     if (captured) {
-        // Ожидание каталога: облачная модель задана, но список шлюза ещё
-        // не загружен — не предупреждаем, выбор встанет при загрузке.
-        if (isCloudChoice(captured) && !gatewayModelsCatalog) return '';
+        // Ожидание каталога: облачная модель задана, но список шлюза ещё не
+        // загружен (при старте сначала идёт локальный каталог). Держим выбор
+        // placeholder-опцией с настоящим значением — НЕ показываем первую
+        // локальную модель вместо сохранённой облачной.
+        if (isCloudChoice(captured) && !gatewayModelsCatalog) {
+            const pending = document.createElement('option');
+            pending.value = captured;
+            pending.textContent = '☁️ ' + captured.slice(GATEWAY_PREFIX.length);
+            pending.title = captured.slice(GATEWAY_PREFIX.length) + ' (загрузка списка шлюза…)';
+            sel.insertBefore(pending, sel.firstChild);
+            sel.value = captured;
+            return captured;
+        }
         systemLog('warn', `Выбранная модель «${captured}» недоступна в каталоге — выберите модель вручную`);
         const hint = document.createElement('option');
         hint.value = '';
@@ -606,9 +619,13 @@ function fillUnifiedModelSelect(sel, current) {
         return '';
     }
     // Нового выбора нет: первый доступный пункт (локальная модель) — как
-    // раньше; если локальных нет, селект останется без значения.
+    // раньше; показанное сразу сохраняем, чтобы UI не врал о том, что
+    // селект показывает одно, а aiSettings держат другое (и наоборот —
+    // перезапуск не «находил» иную модель, чем видел юзер).
     if (locals.length) {
         sel.value = locals[0];
+        applyModelChoice(aiSettings, locals[0]);
+        saveAiSettings();
         return locals[0];
     }
     const hint = document.createElement('option');
@@ -621,19 +638,48 @@ function fillUnifiedModelSelect(sel, current) {
 }
 
 function loadAiSettings() {
-    aiSettings.gatewayModel = aiSettings.gatewayModel || '';
-    aiSettings.engine = aiSettings.engine || 'local';
-    document.getElementById('context-slider').value = aiSettings.contextSize;
-    document.getElementById('context-val').innerText = aiSettings.contextSize;
-    document.getElementById('chk-timestamps').checked = aiSettings.includeTimestamps;
-    document.getElementById('chk-kv-quant').checked = aiSettings.kvQuant;
-    refreshUnifiedModelSelect().catch((e) => {
+    // SSOT настроек — файл ai_settings.json (Rust get_ai_settings): профиль
+    // WebView2 у dev-сборок изолирован и пересоздаётся, localStorage из него
+    // терял выбор модели (db_file.rs:12-14 — та же болезнь, что у пути БД).
+    // Файла нет — мигрируем legacy localStorage (state.js уже прочитал его в
+    // aiSettings) и тут же пишем файл.
+    return (async () => {
+        try {
+            const raw = window.isTauri ? await tauriInvoke('get_ai_settings') : null;
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') {
+                    aiSettings = Object.assign(aiSettings, parsed);
+                }
+            } else if (window.isTauri) {
+                await saveAiSettings();
+            }
+        } catch (e) {
+            systemLog('error', 'Не удалось загрузить настройки AI из файла: ' + e);
+        }
+        aiSettings.modelPath = aiSettings.modelPath || '';
+        aiSettings.gatewayModel = aiSettings.gatewayModel || '';
+        aiSettings.engine = aiSettings.engine || 'local';
+        document.getElementById('context-slider').value = aiSettings.contextSize;
+        document.getElementById('context-val').innerText = aiSettings.contextSize;
+        document.getElementById('chk-timestamps').checked = aiSettings.includeTimestamps;
+        document.getElementById('chk-kv-quant').checked = aiSettings.kvQuant;
+        await refreshUnifiedModelSelect();
+    })().catch((e) => {
         systemLog('error', 'Не удалось загрузить список моделей: ' + e);
     });
 }
 
-function saveAiSettings() {
-    localStorage.setItem('ai_settings', JSON.stringify(aiSettings));
+async function saveAiSettings() {
+    const json = JSON.stringify(aiSettings);
+    // Зеркало в localStorage — совместимость/откат; SSOT — файл.
+    try { localStorage.setItem('ai_settings', json); } catch (e) { /* квота/приватный режим — не фатально */ }
+    if (!window.isTauri) return;
+    try {
+        await tauriInvoke('set_ai_settings', { json });
+    } catch (e) {
+        systemLog('error', 'Не удалось сохранить настройки AI в файл: ' + e);
+    }
 }
 
 function renderMarkdown(text) {

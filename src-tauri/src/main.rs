@@ -227,6 +227,8 @@ fn main() {
             db_file::write_text_file,
             db_file::get_last_db_path,
             db_file::set_last_db_path,
+            db_file::get_ai_settings,
+            db_file::set_ai_settings,
             request_youtube_cookies,
             tabs_triage::get_tabs_jsonl_path,
             tabs_triage::set_tabs_jsonl_path,

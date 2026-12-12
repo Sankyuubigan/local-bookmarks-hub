@@ -51,6 +51,52 @@ pub fn set_last_db_path(app: AppHandle, path: String) -> Result<(), String> {
     })
 }
 
+/// Настройки AI (`ai_settings.json` в данных приложения) — та же причина,
+/// что у `last_db_path.txt`: localStorage WebView2 при dev-сборках живёт в
+/// изолированном/пересоздаваемом профиле (`webview2-dev/<app>`), и выбор
+/// модели после перезапуска «съезжал» на первую локальную. Файл — SSOT;
+/// фронт мигрирует в него legacy-значение из localStorage при отсутствии.
+const AI_SETTINGS_FILE: &str = "ai_settings.json";
+
+fn ai_settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join(AI_SETTINGS_FILE))
+        .map_err(|e| format!("Не удалось получить каталог данных приложения: {e}"))
+}
+
+/// Сырой JSON настроек AI или `None`, если файла ещё нет (первый запуск —
+/// фронт подхватит legacy localStorage и запишет файл ниже).
+#[tauri::command]
+pub fn get_ai_settings(app: AppHandle) -> Option<String> {
+    let path = ai_settings_file(&app).ok()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+#[tauri::command]
+pub fn set_ai_settings(app: AppHandle, json: String) -> Result<(), String> {
+    let file = ai_settings_file(&app)?;
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            format!(
+                "Не удалось создать каталог '{}': {}",
+                parent.display(),
+                e
+            )
+        })?;
+    }
+    std::fs::write(&file, json.trim()).map_err(|e| {
+        log::error!("Не удалось сохранить настройки AI '{}': {}", file.display(), e);
+        format!("Не удалось сохранить настройки AI: {e}")
+    })
+}
+
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, String> {
     let p = Path::new(&path);
