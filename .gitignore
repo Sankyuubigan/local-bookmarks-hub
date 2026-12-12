@@ -23,3 +23,6 @@ node_modules/
 src-tauri/Cargo.lock
 /src-tauri/tauri-dev-override.json
 /temp/
+
+# Tauri: генерируемые схемы (tauri-build пересоздаёт при сборке)
+src-tauri/gen/
