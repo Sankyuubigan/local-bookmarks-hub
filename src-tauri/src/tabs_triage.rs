@@ -760,3 +760,27 @@ pub fn export_tabs_jsonl_copy(app: AppHandle, dest_path: String) -> Result<usize
     write_entries_unlocked(&dest, &entries)?;
     Ok(entries.len())
 }
+
+#[tauri::command]
+pub fn mark_tabs_status(app: AppHandle, ids: Vec<String>, status: String) -> Result<usize, String> {
+    let id_set: std::collections::HashSet<String> = ids.into_iter().collect();
+    if id_set.is_empty() {
+        return Ok(0);
+    }
+    let next_status = status.trim().to_string();
+    if next_status.is_empty() {
+        return Err("Статус не может быть пустым".to_string());
+    }
+    let (changed, _) = mutate_entries_locked(&app, |entries| {
+        let mut count = 0usize;
+        for e in entries.iter_mut() {
+            if id_set.contains(&e.id) && e.user.status != next_status {
+                e.user.status = next_status.clone();
+                count += 1;
+            }
+        }
+        count
+    })?;
+    let _ = app.emit("tab-triage-updated", serde_json::json!({ "marked": changed }));
+    Ok(changed)
+}

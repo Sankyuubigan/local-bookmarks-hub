@@ -83,11 +83,27 @@ function getFilteredTriageEntries() {
     });
 }
 
+function triageEntryToTaskSource(entry) {
+    return {
+        id: entry.id || '',
+        url: entry.url,
+        title: entry.title || entry.url,
+        domain: entry.domain || '',
+        note: entry.user?.intent || entry.ai?.summary || entry.description || '',
+        origin: 'triage',
+        added_at: new Date().toISOString()
+    };
+}
+
 function updateTriageBadges() {
     const pendingCount = triageEntries.filter((e) => (e.user?.status || 'pending') === 'pending').length;
     const sidebarBadge = document.getElementById('triage-sidebar-badge');
     if (sidebarBadge) {
         sidebarBadge.textContent = triageEntries.length > 0 ? `(${pendingCount}/${triageEntries.length})` : '';
+    }
+    const navBadge = document.getElementById('nav-triage-badge');
+    if (navBadge) {
+        navBadge.textContent = triageEntries.length > 0 ? `${pendingCount}/${triageEntries.length}` : '';
     }
     const headerStats = document.getElementById('triage-header-stats');
     if (headerStats) {
@@ -160,7 +176,12 @@ function scheduleTriageRefresh(immediate = false) {
 }
 
 function openTriagePage() {
+    if (typeof window.switchAppZone === 'function') {
+        window.switchAppZone('triage');
+        return;
+    }
     window.isTriageViewActive = true;
+    document.getElementById('tasks-page')?.classList.add('hidden');
     document.getElementById('welcome-screen')?.classList.add('hidden');
     document.getElementById('sidebar')?.classList.add('hidden');
     document.getElementById('main-content')?.classList.add('hidden');
@@ -170,6 +191,10 @@ function openTriagePage() {
 }
 
 function closeTriagePage() {
+    if (typeof window.switchAppZone === 'function') {
+        window.switchAppZone(window.previousAppZone || 'tasks');
+        return;
+    }
     window.isTriageViewActive = false;
     document.getElementById('tab-triage-page')?.classList.add('hidden');
     if (currentFilePath || !window.isTauri) {
@@ -484,6 +509,16 @@ function setupTriageListeners() {
         const items = triageEntries.filter((e) => triageSelectedIds.has(e.id));
         await pushEntriesToMainDb(items);
     });
+    document.getElementById('btn-triage-bulk-to-task')?.addEventListener('click', () => {
+        const items = triageEntries.filter((e) => triageSelectedIds.has(e.id));
+        if (items.length === 0 || typeof window.openAttachToTaskModal !== 'function') return;
+        window.openAttachToTaskModal(items.map(triageEntryToTaskSource), {
+            defaultTitle: items.length === 1 ? (items[0].title || '') : '',
+            defaultLayer: 'frozen',
+            defaultFriction: 'sticky',
+            triageTabIds: items.map((x) => x.id)
+        });
+    });
     document.getElementById('btn-triage-bulk-delete')?.addEventListener('click', async () => {
         if (triageSelectedIds.size === 0) return;
         const ok = window.isTauri
@@ -522,6 +557,38 @@ function setupTriageListeners() {
     const contentHost = document.getElementById('triage-content-host');
     if (contentHost) {
         contentHost.addEventListener('click', async (e) => {
+            const entryToTask = e.target.closest('.js-entry-to-task');
+            if (entryToTask) {
+                e.stopPropagation();
+                const entry = findEntryById(entryToTask.dataset.id);
+                if (entry && typeof window.openAttachToTaskModal === 'function') {
+                    window.openAttachToTaskModal([triageEntryToTaskSource(entry)], {
+                        defaultTitle: entry.title || entry.domain || '',
+                        defaultLayer: 'frozen',
+                        defaultFriction: 'sticky',
+                        defaultNote: entry.user?.intent || '',
+                        triageTabIds: [entry.id]
+                    });
+                }
+                return;
+            }
+
+            const clusterToTask = e.target.closest('.js-cluster-to-task');
+            if (clusterToTask) {
+                e.stopPropagation();
+                const cname = clusterToTask.dataset.cluster;
+                const items = getFilteredTriageEntries().filter((x) => ((x.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER) === cname);
+                if (items.length > 0 && typeof window.openAttachToTaskModal === 'function') {
+                    window.openAttachToTaskModal(items.map(triageEntryToTaskSource), {
+                        defaultTitle: cname,
+                        defaultLayer: 'frozen',
+                        defaultFriction: 'sticky',
+                        triageTabIds: items.map((x) => x.id)
+                    });
+                }
+                return;
+            }
+
             const openEl = e.target.closest('.js-open-tab');
             if (openEl) {
                 const url = openEl.dataset.url;

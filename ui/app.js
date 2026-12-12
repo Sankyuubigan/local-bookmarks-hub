@@ -7,8 +7,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     setupEventListeners();
     initLazyLoading();
-    await loadData();
+    await loadData(true);
     await loadAiSettings();
+    if (typeof initTasksModule === 'function') await initTasksModule();
+    if (typeof switchAppZone === 'function') switchAppZone('tasks');
     setupTabs();
     systemLog('info', 'Инициализация интерфейса завершена.');
 

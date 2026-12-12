@@ -7,6 +7,7 @@ mod processor;
 mod db_file;
 mod tabs_triage;
 mod tabs_ai;
+mod tasks_store;
 
 use futures_util::{SinkExt, StreamExt};
 use tauri::{AppHandle, Emitter, Manager};
@@ -242,8 +243,18 @@ fn main() {
             tabs_triage::delete_tab_entries,
             tabs_triage::import_tabs_jsonl_file,
             tabs_triage::export_tabs_jsonl_copy,
+            tabs_triage::mark_tabs_status,
             tabs_ai::analyze_tabs_ai,
-            tabs_ai::stop_tabs_ai
+            tabs_ai::stop_tabs_ai,
+            tasks_store::get_tasks_path,
+            tasks_store::set_tasks_path,
+            tasks_store::load_tasks,
+            tasks_store::upsert_task,
+            tasks_store::delete_tasks,
+            tasks_store::attach_sources_to_task,
+            tasks_store::create_task_with_sources,
+            tasks_store::export_tasks_copy,
+            tasks_store::import_tasks_file
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();

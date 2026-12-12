@@ -1,6 +1,22 @@
 'use strict';
 
-async function loadData() {
+function ensureBookmarksFoldersReady() {
+    if (!Array.isArray(db)) db = [];
+    let needsSave = false;
+    if (!db.find(f => f.id === 'root')) {
+        db.unshift({ id: 'root', type: 'folder', title: 'Главная', children: [] });
+        needsSave = true;
+    }
+    if (!db.find(f => f.id === 'inbox')) {
+        db.push({ id: 'inbox', type: 'folder', title: '📥 Входящие', children: [] });
+        needsSave = true;
+    }
+    if (needsSave && currentFilePath) {
+        saveData();
+    }
+}
+
+async function loadData(silent = false) {
     systemLog('info', 'Запуск приложения. Проверка базы данных...');
 
     if (isTauri) {
@@ -21,7 +37,13 @@ async function loadData() {
                 const text = await readTextFile(currentFilePath);
                 db = JSON.parse(text);
                 systemLog('success', `БД успешно загружена: ${currentFilePath}`);
-                showMainUI();
+                if (silent) {
+                    ensureBookmarksFoldersReady();
+                    renderFolders();
+                    openFolder('root');
+                } else {
+                    showMainUI();
+                }
                 return;
             } catch (e) {
                 systemLog('error', `Не удалось прочитать файл БД: ${e.message || e}`);
@@ -35,16 +57,25 @@ async function loadData() {
         const local = localStorage.getItem('bookmarks_db');
         if (local) {
             db = JSON.parse(local);
-            showMainUI();
+            if (silent) {
+                ensureBookmarksFoldersReady();
+                renderFolders();
+                openFolder('root');
+            } else {
+                showMainUI();
+            }
             return;
         }
     }
 
-    showWelcomeScreen();
+    if (!silent) showWelcomeScreen();
 }
 
 function showMainUI() {
+    window.activeAppZone = 'bookmarks';
     window.isTriageViewActive = false;
+    if (typeof window.syncAppZoneButtons === 'function') window.syncAppZoneButtons('bookmarks');
+    document.getElementById('tasks-page')?.classList.add('hidden');
     document.getElementById('welcome-screen').classList.add('hidden');
     document.getElementById('settings-panel').classList.add('hidden');
     document.getElementById('tab-triage-page')?.classList.add('hidden');
@@ -73,7 +104,10 @@ function showMainUI() {
 }
 
 function showWelcomeScreen() {
+    window.activeAppZone = 'bookmarks';
     window.isTriageViewActive = false;
+    if (typeof window.syncAppZoneButtons === 'function') window.syncAppZoneButtons('bookmarks');
+    document.getElementById('tasks-page')?.classList.add('hidden');
     document.getElementById('welcome-screen').classList.remove('hidden');
     document.getElementById('sidebar').classList.add('hidden');
     document.getElementById('main-content').classList.add('hidden');

@@ -46,11 +46,15 @@ function setupEventListeners() {
         const settingsPanel = document.getElementById('settings-panel');
 
         if (settingsPanel.classList.contains('hidden')) {
+            document.getElementById('tasks-page')?.classList.add('hidden');
             document.getElementById('main-content').classList.add('hidden');
             document.getElementById('welcome-screen').classList.add('hidden');
             document.getElementById('sidebar').classList.add('hidden');
             document.getElementById('tab-triage-page')?.classList.add('hidden');
             settingsPanel.classList.remove('hidden');
+            if (typeof window.syncAppZoneButtons === 'function') {
+                window.syncAppZoneButtons('settings');
+            }
 
             if (isTauri) {
                 try {
@@ -65,7 +69,9 @@ function setupEventListeners() {
             }
         } else {
             settingsPanel.classList.add('hidden');
-            if (window.isTriageViewActive && typeof openTriagePage === 'function') {
+            if (typeof window.switchAppZone === 'function') {
+                window.switchAppZone(window.activeAppZone || 'tasks');
+            } else if (window.isTriageViewActive && typeof openTriagePage === 'function') {
                 openTriagePage();
             } else if (currentFilePath) {
                 showMainUI();
@@ -77,7 +83,9 @@ function setupEventListeners() {
 
     document.getElementById('btn-close-logs').addEventListener('click', () => {
         document.getElementById('settings-panel').classList.add('hidden');
-        if (window.isTriageViewActive && typeof openTriagePage === 'function') {
+        if (typeof window.switchAppZone === 'function') {
+            window.switchAppZone(window.activeAppZone || 'tasks');
+        } else if (window.isTriageViewActive && typeof openTriagePage === 'function') {
             openTriagePage();
         } else if (currentFilePath) {
             showMainUI();
@@ -165,6 +173,11 @@ function setupEventListeners() {
     document.getElementById('ctx-new-bookmark').addEventListener('click', () => {
         let target = (contextMenuTargetType === 'folder') ? contextMenuTargetId : currentFolderId;
         createNewBookmark(target);
+    });
+    document.getElementById('ctx-pin-to-task')?.addEventListener('click', () => {
+        if (!contextMenuTargetId) return;
+        const ids = selectedIds.has(contextMenuTargetId) ? Array.from(selectedIds) : [contextMenuTargetId];
+        pinBookmarksToTaskByIds(ids);
     });
     document.getElementById('ctx-rename').addEventListener('click', () => {
         if (contextMenuTargetId) renameItem(contextMenuTargetId);
@@ -318,6 +331,8 @@ function showContextMenu(e, targetId, targetType) {
 
     document.getElementById('ctx-new-folder').style.display = (isFolder || isSpace) ? 'block' : 'none';
     document.getElementById('ctx-new-bookmark').style.display = (isFolder || isSpace) ? 'block' : 'none';
+    const pinCtx = document.getElementById('ctx-pin-to-task');
+    if (pinCtx) pinCtx.style.display = !isSpace ? 'block' : 'none';
     document.getElementById('ctx-rename').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
     document.getElementById('ctx-delete').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
     document.getElementById('ctx-cut').style.display = (!isSpace && !isSystem) ? 'block' : 'none';
@@ -788,6 +803,63 @@ async function handleSummaryAction(itemId) {
     }
 }
 
+function bookmarkNodeToSource(item) {
+    let domain = '';
+    try {
+        domain = new URL(item.url).hostname.replace(/^www\./, '');
+    } catch (_) {
+        domain = item.channel || '';
+    }
+    const rawNote = item.intent || (item.summaryText ? item.summaryText.slice(0, 220) : '');
+    return {
+        id: item.id || '',
+        url: item.url,
+        title: item.title || item.url,
+        domain,
+        note: rawNote,
+        origin: 'bookmark',
+        added_at: new Date().toISOString()
+    };
+}
+
+function pinBookmarksToTaskByIds(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    if (typeof window.openAttachToTaskModal !== 'function') return;
+
+    const sources = [];
+    const seen = new Set();
+    let defaultTitle = '';
+
+    function walkNode(node) {
+        if (!node) return;
+        if (node.type === 'folder') {
+            if (Array.isArray(node.children)) node.children.forEach(walkNode);
+            return;
+        }
+        if (node.url && !seen.has(node.url)) {
+            seen.add(node.url);
+            sources.push(bookmarkNodeToSource(node));
+        }
+    }
+
+    if (ids.length === 1) {
+        const single = findItemById(db, ids[0]);
+        if (single) defaultTitle = single.title || '';
+    }
+    ids.forEach((itemId) => walkNode(findItemById(db, itemId)));
+
+    if (sources.length === 0) {
+        alert('В выбранном элементе нет ссылок для закрепления.');
+        return;
+    }
+
+    window.openAttachToTaskModal(sources, {
+        defaultTitle: defaultTitle || sources[0].title || '',
+        defaultLayer: 'frozen',
+        defaultFriction: 'sticky'
+    });
+}
+
 function handleGridClick(e) {
     const target = e.target.closest('[data-id]');
     if (!target) return;
@@ -812,6 +884,12 @@ function handleGridClick(e) {
 
     if (target.classList.contains('action-summary')) {
         handleSummaryAction(id);
+        return;
+    }
+
+    if (target.classList.contains('action-pin-to-task')) {
+        const ids = (selectedIds.has(id) && selectedIds.size > 1) ? Array.from(selectedIds) : [id];
+        pinBookmarksToTaskByIds(ids);
         return;
     }
 

@@ -2,7 +2,8 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100%;
+    min-height: 0;
     background: #0f0f0f;
     color: #f1f1f1;
     overflow: hidden;
@@ -270,6 +271,7 @@
 .triage-row.selected { background: rgba(62, 166, 255, 0.12); }
 .triage-row.status-drop { opacity: 0.45; }
 .triage-row.status-archived_to_db { background: rgba(46, 160, 67, 0.08); }
+.triage-row.status-attached_to_task { background: rgba(62, 166, 255, 0.08); }
 
 .thumb-box {
     width: 92px;
@@ -569,6 +571,22 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+.map-card-pin {
+    background: #252b36;
+    border: 1px solid #364152;
+    border-radius: 5px;
+    color: #9ecbff;
+    cursor: pointer;
+    padding: 3px 6px;
+    font-size: 12px;
+    flex-shrink: 0;
+    line-height: 1;
+}
+.map-card-pin:hover {
+    background: #30445e;
+    border-color: #3ea6ff;
+    color: #fff;
 }
 
 #triage-thumb-zoom {

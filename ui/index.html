@@ -5,6 +5,7 @@
     <title>LocalBookmarksHub</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="triage.css">
+    <link rel="stylesheet" href="tasks.css">
 </head>
 <body>
 
@@ -32,12 +33,78 @@
     </div>
 </div>
 
-<!-- Кнопка логов (шестеренка) -->
-<div id="gear-btn" title="Настройки">⚙️</div>
-
 <div id="export-status" class="export-status hidden">✓ Файл сохранен</div>
 
-<div id="welcome-screen" class="main-area">
+<header id="app-topbar">
+    <div style="display:flex; align-items:center; gap:16px; min-width:0;">
+        <span class="app-brand">LocalBookmarksHub</span>
+        <nav class="app-zone-switcher" aria-label="Зоны приложения">
+            <button class="app-zone-btn active" id="nav-zone-tasks">🎯 Дела <span class="zone-badge" id="nav-tasks-badge"></span></button>
+            <button class="app-zone-btn" id="nav-zone-triage">🗂️ Разбор вкладок <span class="zone-badge" id="nav-triage-badge"></span></button>
+            <button class="app-zone-btn" id="nav-zone-bookmarks">🔖 Закладки</button>
+        </nav>
+    </div>
+    <div id="app-topbar-right">
+        <button type="button" class="app-zone-btn app-settings-btn" id="gear-btn" title="Настройки">⚙️ Настройки</button>
+    </div>
+</header>
+
+<div id="app-workspace">
+
+<!-- Зона 1: Дела (Фокус / Морозилка FROZEN_ENERGY / Архив) -->
+<div id="tasks-page" class="hidden">
+    <div class="tasks-header">
+        <div class="tasks-subtabs">
+            <button class="tasks-subtab-btn active" data-subtab="focus">🎯 Фокус <span class="cluster-badge" id="tasks-tab-focus-badge">0</span></button>
+            <button class="tasks-subtab-btn frozen-tab" data-subtab="frozen">🧊 Морозилка (FROZEN_ENERGY) <span class="cluster-badge" id="tasks-tab-frozen-badge">0</span></button>
+            <button class="tasks-subtab-btn" data-subtab="archive">✅ Архив <span class="cluster-badge" id="tasks-tab-archive-badge">0</span></button>
+        </div>
+    </div>
+    <div class="tasks-file-bar">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+            <span>Файл задач:</span>
+            <span class="triage-jsonl-path" id="tasks-file-path-display">tasks.json</span>
+        </div>
+        <div style="display:flex; gap:6px;">
+            <button class="cluster-mini-btn" id="btn-tasks-change-file">📂 Сменить файл</button>
+            <button class="cluster-mini-btn" id="btn-tasks-import">📥 Импорт</button>
+            <button class="cluster-mini-btn" id="btn-tasks-export">💾 Экспорт копии</button>
+        </div>
+    </div>
+    <div class="tasks-body">
+        <aside class="tasks-sidebar">
+            <input type="text" id="tasks-search-input" class="triage-search" placeholder="Поиск по делам, затыкам, ссылкам…">
+            <div id="tasks-sidebar-facets" style="display:flex; flex-direction:column; gap:14px;"></div>
+        </aside>
+        <main class="tasks-main">
+            <div class="task-quick-add" id="tasks-quick-add-wrap">
+                <input type="text" id="task-quick-title" class="task-quick-input" placeholder="Новая задача…">
+                <input type="text" id="task-quick-sphere" class="task-quick-sphere" list="tasks-spheres-datalist" placeholder="Сфера / проект">
+                <datalist id="tasks-spheres-datalist"></datalist>
+                <select id="task-quick-layer" class="task-quick-select">
+                    <option value="normal">⚡ В работу</option>
+                    <option value="core">★ Главное (Core)</option>
+                    <option value="frozen">🧊 В морозилку</option>
+                </select>
+                <select id="task-quick-friction" class="task-quick-select">
+                    <option value="ready">🟢 Чисто</option>
+                    <option value="sticky">🧱 Вязко</option>
+                </select>
+                <button class="triage-btn primary" id="btn-task-quick-add">＋ Добавить</button>
+            </div>
+            <div id="tasks-list-host" style="display:flex; flex-direction:column; gap:14px;"></div>
+        </main>
+        <aside id="tasks-detail-drawer" class="tasks-drawer hidden">
+            <div class="tasks-drawer-head">
+                <span style="font-weight:700; font-size:14px; color:#9ed0ff;">Карточка задачи и источники</span>
+                <button class="cluster-mini-btn" id="btn-tasks-drawer-close">✖</button>
+            </div>
+            <div id="tasks-drawer-body" class="tasks-drawer-body"></div>
+        </aside>
+    </div>
+</div>
+
+<div id="welcome-screen" class="main-area hidden">
     <h1 style="color: #3ea6ff; margin-bottom: 10px;">LocalBookmarksHub</h1>
     <p style="color: #aaa; margin-bottom: 30px;">Выберите существующую базу данных или создайте новую для начала работы.</p>
     <button class="btn" id="btn-welcome-open" style="width: 300px; padding: 15px; font-size: 16px; margin-bottom: 15px;">📂 Открыть БД (.json)</button>
@@ -244,12 +311,61 @@
                     <button class="cluster-mini-btn" id="btn-triage-bulk-later" style="color:#e3b341;">Later</button>
                     <button class="cluster-mini-btn" id="btn-triage-bulk-drop" style="color:#ff7b72;">Drop</button>
                     <button class="cluster-mini-btn" id="btn-triage-bulk-push" style="color:#7ee787;">📥 В БД</button>
+                    <button class="cluster-mini-btn" id="btn-triage-bulk-to-task" style="color:#7eb8f7;">📌 В задачу</button>
                     <button class="cluster-mini-btn" id="btn-triage-bulk-delete" style="color:#ff5555;">🗑️ Удалить из JSONL</button>
                     <button class="cluster-mini-btn" id="btn-triage-bulk-clear">Снять</button>
                 </div>
             </div>
             <div id="triage-content-host"></div>
         </main>
+    </div>
+</div>
+
+</div><!-- #app-workspace -->
+
+<!-- Модалка закрепления источников за задачей / создания нового дела -->
+<div id="attach-task-modal" class="modal hidden">
+    <div class="modal-content attach-modal-content">
+        <h3 style="margin:0; color:#9ed0ff;">📌 Закрепить источники за задачей</h3>
+        <div id="attach-sources-preview" class="attach-preview-box"></div>
+
+        <div>
+            <div style="font-size:12px; font-weight:700; color:#bbb; margin-bottom:6px;">Прикрепить к существующей задаче:</div>
+            <input type="text" id="attach-task-search" placeholder="Поиск среди активных и замороженных задач…" style="margin-bottom:8px;">
+            <div id="attach-existing-tasks-list" class="attach-tasks-list"></div>
+        </div>
+
+        <div class="attach-create-box">
+            <div style="font-size:12px; font-weight:700; color:#ddd;">Или создать новое дело с этими источниками:</div>
+            <input type="text" id="attach-new-title" placeholder="Название нового дела…" style="margin-bottom:0;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <div class="attach-seg-row">
+                    <button type="button" class="attach-seg-btn js-attach-layer-btn" data-layer="core">★ Core</button>
+                    <button type="button" class="attach-seg-btn js-attach-layer-btn" data-layer="normal">⚡ В работу</button>
+                    <button type="button" class="attach-seg-btn js-attach-layer-btn active" data-layer="frozen">🧊 Морозилка</button>
+                </div>
+                <div class="attach-seg-row" style="margin-left:auto;">
+                    <button type="button" class="attach-seg-btn js-attach-friction-btn" data-friction="ready">🟢 Чисто</button>
+                    <button type="button" class="attach-seg-btn js-attach-friction-btn active" data-friction="sticky">🧱 Вязко</button>
+                </div>
+            </div>
+            <div style="display:flex; gap:8px;">
+                <input type="text" id="attach-new-sphere" list="tasks-spheres-datalist" placeholder="Сфера / проект (необязательно)" style="margin-bottom:0; flex:1;">
+                <input type="text" id="attach-new-note" placeholder="Где застрял / заметка (необязательно)" style="margin-bottom:0; flex:1.3;">
+            </div>
+            <div style="display:flex; justify-content:flex-end;">
+                <button class="triage-btn primary" id="attach-create-confirm">📌 Создать дело и закрепить</button>
+            </div>
+        </div>
+
+        <label id="attach-triage-cleanup-wrap" class="hidden" style="display:flex; align-items:center; gap:8px; font-size:12px; color:#bbb; cursor:pointer;">
+            <input type="checkbox" id="attach-remove-from-triage" style="width:auto; margin:0;">
+            Удалить закреплённые вкладки из очереди разбора (tabs.jsonl) после переноса
+        </label>
+
+        <div class="modal-actions">
+            <button id="attach-task-cancel" class="btn btn-danger">Закрыть</button>
+        </div>
     </div>
 </div>
 
@@ -284,6 +400,7 @@
 <div id="custom-context-menu" class="hidden">
     <div class="context-item" id="ctx-new-folder">📁 Новая папка</div>
     <div class="context-item" id="ctx-new-bookmark">🔗 Новая закладка</div>
+    <div class="context-item" id="ctx-pin-to-task">📌 Закрепить за задачей</div>
     <div class="context-separator" id="ctx-sep-1"></div>
     <div class="context-item" id="ctx-rename">✏️ Изменить</div>
     <div class="context-item" id="ctx-delete">🗑️ Удалить</div>
@@ -312,6 +429,8 @@
 <script src="actions.js"></script>
 <script src="triage_view.js"></script>
 <script src="triage.js"></script>
+<script src="tasks_view.js"></script>
+<script src="tasks.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
