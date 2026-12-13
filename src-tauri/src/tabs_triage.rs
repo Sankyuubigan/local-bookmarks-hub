@@ -86,6 +86,13 @@ pub struct TabEntry {
     pub favicon: String,
     #[serde(default)]
     pub preview_img: String,
+    /// Локальный файл превью в thumb_cache/ (путь). Производное поле кэша:
+    /// писатель JSONL всегда очищает, загрузчик заполняет из кэша.
+    #[serde(default)]
+    pub preview_local: String,
+    /// Локальный файл фавикона в thumb_cache/ (путь). См. preview_local.
+    #[serde(default)]
+    pub favicon_local: String,
     #[serde(default)]
     pub screenshot_img: String,
     #[serde(default)]
@@ -248,7 +255,13 @@ fn write_entries_unlocked(path: &Path, entries: &[TabEntry]) -> Result<(), Strin
     }
     let mut buf = String::new();
     for item in entries {
-        let line = serde_json::to_string(item)
+        // Производные поля кэша картинок на диск НЕ пишем: в tabs.jsonl —
+        // только исходные URL (портируемость), локальные пути восстанавливает
+        // загрузчик из thumb_cache/ (см. fill_local_thumbs).
+        let mut clean = (*item).clone();
+        clean.preview_local.clear();
+        clean.favicon_local.clear();
+        let line = serde_json::to_string(&clean)
             .map_err(|e| format!("Ошибка сериализации вкладки '{}': {}", item.url, e))?;
         buf.push_str(&line);
         buf.push('\n');
@@ -272,10 +285,27 @@ fn write_entries_unlocked(path: &Path, entries: &[TabEntry]) -> Result<(), Strin
 
 pub fn load_entries(app: &AppHandle) -> Result<Vec<TabEntry>, String> {
     let path = resolve_tabs_jsonl_path(app)?;
-    let _guard = JSONL_LOCK
-        .lock()
-        .map_err(|_| "Блокировка JSONL повреждена".to_string())?;
-    read_entries_unlocked(&path)
+    let mut entries = {
+        let _guard = JSONL_LOCK
+            .lock()
+            .map_err(|_| "Блокировка JSONL повреждена".to_string())?;
+        read_entries_unlocked(&path)?
+    };
+    fill_local_thumbs(app, &mut entries);
+    Ok(entries)
+}
+
+/// Дорисовать производные локальные пути картинок из thumb_cache/
+/// (только уже скачанные файлы; недостающие докачает backfill).
+pub fn fill_local_thumbs(app: &AppHandle, entries: &mut [TabEntry]) {
+    for e in entries.iter_mut() {
+        e.preview_local = crate::thumb_cache::local_path(app, &e.preview_img)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        e.favicon_local = crate::thumb_cache::local_path(app, &e.favicon)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+    }
 }
 
 pub fn save_entries(app: &AppHandle, entries: &[TabEntry]) -> Result<(), String> {
@@ -411,6 +441,48 @@ fn extract_domain(url: &str) -> String {
     without_scheme.strip_prefix("www.").unwrap_or(without_scheme).to_lowercase()
 }
 
+/// Догрузить недостающие картинки текущих записей в thumb_cache (фон,
+/// батчем по 8 через семафор) и пинговать UI, если что-то новое появилось.
+pub async fn backfill_thumbs(app: AppHandle) {
+    let entries = match load_entries(&app) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    let mut urls: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for e in &entries {
+        for u in [&e.preview_img, &e.favicon] {
+            if u.starts_with("http") && seen.insert(u.clone()) {
+                urls.push(u.clone());
+            }
+        }
+    }
+    if let Ok(dir) = crate::thumb_cache::cache_dir(&app) {
+        let _ = std::fs::create_dir_all(&dir);
+    }
+    let mut changed = false;
+    for chunk in urls.chunks(8) {
+        let mut handles = Vec::new();
+        for url in chunk {
+            let app2 = app.clone();
+            let u = url.clone();
+            handles.push(tauri::async_runtime::spawn(async move {
+                crate::thumb_cache::ensure_local(&app2, &u)
+                    .await
+                    .is_some()
+            }));
+        }
+        for h in handles {
+            if let Ok(true) = h.await {
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        let _ = app.emit("tab-triage-updated", serde_json::json!({ "thumbs": true }));
+    }
+}
+
 pub async fn ingest_tab_from_extension(app: AppHandle, raw_item: serde_json::Value) {
     let mut entry: TabEntry = match serde_json::from_value(raw_item) {
         Ok(v) => v,
@@ -435,6 +507,8 @@ pub async fn ingest_tab_from_extension(app: AppHandle, raw_item: serde_json::Val
     let tab_id = entry.id.clone();
     let tab_url = entry.url.clone();
 
+    let thumb_urls = vec![entry.preview_img.clone(), entry.favicon.clone()];
+
     if let Err(e) = upsert_entries_batch(&app, vec![entry]) {
         log::error!("Tab triage: ошибка сохранения вкладки: {}", e);
         return;
@@ -444,10 +518,28 @@ pub async fn ingest_tab_from_extension(app: AppHandle, raw_item: serde_json::Val
 
     if needs_http {
         let app_clone = app.clone();
+        let enrich_id = tab_id.clone();
         tauri::async_runtime::spawn(async move {
-            enrich_tab_via_http(app_clone, tab_id, tab_url).await;
+            enrich_tab_via_http(app_clone, enrich_id, tab_url).await;
         });
     }
+
+    // Картинки — в локальный кэш сразу при импорте (UI не ходит в сеть за ними).
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut any = false;
+        for u in &thumb_urls {
+            if crate::thumb_cache::ensure_local(&app_clone, u).await.is_some() {
+                any = true;
+            }
+        }
+        if any {
+            let _ = app_clone.emit(
+                "tab-triage-updated",
+                serde_json::json!({ "id": tab_id, "thumbs": true }),
+            );
+        }
+    });
 }
 
 async fn enrich_tab_via_http(app: AppHandle, tab_id: String, url: String) {
@@ -459,10 +551,12 @@ async fn enrich_tab_via_http(app: AppHandle, tab_id: String, url: String) {
         Err(_) => return,
     };
 
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .build()
+    let client = match crate::net_proxy::apply(
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(6))
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+    )
+    .build()
     {
         Ok(c) => c,
         Err(e) => {
@@ -750,6 +844,12 @@ pub async fn import_tabs_jsonl_file(app: AppHandle, file_path: String) -> Result
         }
     }
     let _ = app.emit("tab-triage-updated", serde_json::json!({ "imported": count }));
+
+    // Картинки импортированных записей — в локальный кэш (фон).
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        backfill_thumbs(app_clone).await;
+    });
     Ok(count)
 }
 

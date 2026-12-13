@@ -22,7 +22,11 @@
         }
       ],
     "security": {
-      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval'; img-src 'self' data: https://* http://*; connect-src 'self' ws: wss: https://* http://*;"
+      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval'; img-src 'self' data: https://* http://* asset: http://asset.localhost; connect-src 'self' ws: wss: https://* http://*;",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
     }
   },
   "bundle": {
