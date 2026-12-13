@@ -5,7 +5,9 @@ mod cloud_gateway;
 mod domain;
 mod processor;
 mod db_file;
+mod net_proxy;
 mod tabs_triage;
+mod thumb_cache;
 mod tabs_ai;
 mod tasks_store;
 
@@ -234,6 +236,9 @@ fn main() {
             db_file::set_last_db_path,
             db_file::get_ai_settings,
             db_file::set_ai_settings,
+            net_proxy::get_proxy_settings,
+            net_proxy::set_proxy_settings,
+            net_proxy::test_proxy_connection,
             request_youtube_cookies,
             tabs_triage::get_tabs_jsonl_path,
             tabs_triage::set_tabs_jsonl_path,
@@ -258,6 +263,13 @@ fn main() {
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
+            net_proxy::init(&app_handle);
+            // Бэкфилл кэша картинок: докачать недостающие превью/фавиконы
+            // (импортированные до появления кэша) через единый прокси.
+            let thumbs_app = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tabs_triage::backfill_thumbs(thumbs_app).await;
+            });
             log::info!("Tauri setup завершён, версия {}", app.package_info().version);
 
             if let Some(app_data_dir) = app_handle.path().app_data_dir().ok() {

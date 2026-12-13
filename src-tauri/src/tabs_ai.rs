@@ -1294,10 +1294,11 @@ pub async fn analyze_tabs_ai(
             if req.api_base_url.trim().is_empty() || req.api_model.trim().is_empty() {
                 return Err("Укажите Base URL и имя модели для OpenAI-совместимого API.".to_string());
             }
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(120))
-                .build()
-                .map_err(|e| e.to_string())?;
+            let client = crate::net_proxy::apply(
+                reqwest::Client::builder().timeout(Duration::from_secs(120)),
+            )
+            .build()
+            .map_err(|e| e.to_string())?;
             let mut backend = OpenAiBackend {
                 client,
                 base_url: req.api_base_url.clone(),
@@ -1400,10 +1401,11 @@ async fn run_cluster_step(
             r?
         }
         "openai_api" => {
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(120))
-                .build()
-                .map_err(|e| e.to_string())?;
+            let client = crate::net_proxy::apply(
+                reqwest::Client::builder().timeout(Duration::from_secs(120)),
+            )
+            .build()
+            .map_err(|e| e.to_string())?;
             call_openai_chat_with_tokens(
                 &client,
                 &req.api_base_url,

@@ -106,7 +106,10 @@ pub async fn fetch_sponsorblock(url: &str) -> Result<Vec<(f64, f64)>, String> {
         video_id
     );
 
-    let resp = reqwest::get(&api_url).await.map_err(|e| e.to_string())?;
+    let client = crate::net_proxy::apply(reqwest::Client::builder())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client.get(&api_url).send().await.map_err(|e| e.to_string())?;
     
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(Vec::new()); 
@@ -185,8 +188,21 @@ pub async fn fetch_media_data(app: &AppHandle, url: &str, cancel_flag: Arc<Atomi
     log::info!("Рабочая папка: {}", temp_dir.to_string_lossy());
     log::info!("Скачивание недостающих субтитров или метаданных...");
     
+    // Единый прокси приложения (net_proxy): включён — yt-dlp ходит через него же.
+    let proxy_arg = crate::net_proxy::yt_dlp_proxy_arg();
+    let proxy_owned;
+    let proxy_flags: Vec<String> = match &proxy_arg {
+        Some(url) => {
+            proxy_owned = url.clone();
+            vec!["--proxy".to_string(), proxy_owned]
+        }
+        None => Vec::new(),
+    };
+    let proxy_refs: Vec<&str> = proxy_flags.iter().map(|s| s.as_str()).collect();
+
     // Убрали проблемные флаги, оставили только базовые и задержку
-    let args = vec![
+    let args: Vec<&str> = vec![
+        // Флаги прокси — в начало вектора (см. proxy_refs ниже).
         "--write-auto-sub",
         "--write-subs",
         "--sub-langs", "ru.*,en.*,ru,en",
@@ -200,6 +216,9 @@ pub async fn fetch_media_data(app: &AppHandle, url: &str, cancel_flag: Arc<Atomi
         "-o", &base_name,
         url
     ];
+    let mut full_args: Vec<&str> = proxy_refs.clone();
+    full_args.extend(args.iter().copied());
+    let args = full_args;
 
     let cmd_str = format!("\"{}\" {}", yt_dlp_path.to_string_lossy(), args.join(" "));
     log::info!("🚀 Запуск yt-dlp. Команда:\n{}", cmd_str);
