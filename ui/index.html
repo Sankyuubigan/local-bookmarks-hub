@@ -161,6 +161,22 @@
             <button class="btn" id="btn-check-updates" style="width: auto; margin: 0; background: #444;">🔄 Проверить обновления</button>
         </div>
 
+        <!-- Единый прокси приложения (SSOT — proxy_settings.json, Rust net_proxy):
+             включён — весь трафик хоста (страницы, превью, фавиконы, yt-dlp)
+             идёт через него; выключен — напрямую. -->
+        <div style="padding: 20px 40px; background: #151515; border-bottom: 1px solid #383838;">
+            <h3 style="margin-top: 0; color: #3ea6ff; margin-bottom: 15px;">🌐 Сеть и прокси</h3>
+            <div style="display: flex; gap: 20px; align-items: center; margin-bottom: 12px;">
+                <label style="color: #ccc; font-size: 14px; display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                    <input type="checkbox" id="chk-use-proxy"> Трафик через прокси
+                </label>
+                <input type="text" id="proxy-url-input" placeholder="http://127.0.0.1:7897 или socks5://127.0.0.1:1080"
+                    style="padding: 8px; border-radius: 4px; background: #222; color: #fff; border: 1px solid #444; flex: 1;">
+                <button class="btn" id="btn-test-proxy" style="width: auto;">Проверить</button>
+            </div>
+            <div id="proxy-test-status" style="color: #888; font-size: 13px;">Выключен — приложение ходит напрямую.</div>
+        </div>
+
         <!-- Настройки AI Саммари: модели ведёт плагин plugin-llama-engine
              (панели ниже), выбор активной модели — собственность хоста
              (плагин ключа selected_model не держит, см. generate.rs).

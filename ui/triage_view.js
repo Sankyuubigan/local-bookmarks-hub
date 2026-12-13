@@ -32,10 +32,62 @@ function getFaviconUrl(entry) {
     return '';
 }
 
+// Локальный кэш картинок (thumb_cache/ на Rust): путь файла -> asset URL.
+// window.__TAURI__.core.convertFileSrc доступен при withGlobalTauri.
+function toAssetUrl(filePath) {
+    if (!filePath) return '';
+    try {
+        const cfs = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.convertFileSrc;
+        if (typeof cfs === 'function') return cfs(filePath);
+    } catch (e) { /* не Tauri — пусто */ }
+    return '';
+}
+
+// Порядок источников превью: локальный кэш -> скриншот (data) -> удалённый URL.
 function getThumbSrc(entry) {
+    const local = toAssetUrl(entry.preview_local);
+    if (local) return local;
     if (entry.screenshot_img) return entry.screenshot_img;
     if (entry.preview_img) return entry.preview_img;
     return '';
+}
+
+function getLocalOrRemoteFavicon(entry) {
+    const local = toAssetUrl(entry.favicon_local);
+    if (local) return local;
+    return getFaviconUrl(entry);
+}
+
+// Цепочка фолбэка картинки при ошибке загрузки (data-fb: следующий src).
+// Один ретрай с cache-bust — на случай временного сетевого глюка.
+function thumbImgTag(src, fallback, extraAttrs, style) {
+    const styleAttr = style ? ` style="${style}"` : '';
+    const fb = fallback ? ` data-fb="${escapeHtml(fallback)}"` : '';
+    return `<img src="${escapeHtml(src)}"${fb}${styleAttr} onerror="thumbImgFallback(this)" ${extraAttrs || ''} alt="">`;
+}
+
+function thumbImgFallback(img) {
+    const fb = img.getAttribute('data-fb');
+    if (fb) {
+        img.removeAttribute('data-fb');
+        img.src = fb;
+        return;
+    }
+    if (!img.dataset.retried) {
+        img.dataset.retried = '1';
+        const sep = img.src.includes('?') ? '&' : '?';
+        img.src = img.src + sep + 'cb=' + Date.now();
+        return;
+    }
+    img.onerror = null;
+    img.style.display = 'none';
+    const fbEl = img.closest('.thumb-box, .map-card-thumb, .task-source-thumb');
+    if (fbEl && !fbEl.querySelector('.thumb-fallback-emoji')) {
+        const span = document.createElement('span');
+        span.className = 'thumb-fallback-emoji';
+        span.textContent = '🔗';
+        fbEl.appendChild(span);
+    }
 }
 
 function collectFolderOptionsFromDb() {
@@ -163,14 +215,14 @@ function groupEntriesByCluster(entries) {
 
 function renderThumbnailHtml(entry) {
     const thumb = getThumbSrc(entry);
-    const fav = getFaviconUrl(entry);
+    const fav = getLocalOrRemoteFavicon(entry);
     const thumbImg = thumb
-        ? `<img class="thumb-preview js-triage-thumb" src="${escapeHtml(thumb)}" data-zoom-src="${escapeHtml(thumb)}" data-zoom-title="${escapeHtml(entry.title)}" alt="">`
+        ? thumbImgTag(thumb, fav, `class="thumb-preview js-triage-thumb" data-zoom-src="${escapeHtml(thumb)}" data-zoom-title="${escapeHtml(entry.title)}"`)
         : (fav
-            ? `<img class="thumb-fallback-fav" src="${escapeHtml(fav)}" alt="">`
+            ? thumbImgTag(fav, '', 'class="thumb-fallback-fav"')
             : `<span style="font-size:16px;">🔗</span>`);
     const cornerFav = thumb && fav
-        ? `<img class="thumb-fav-corner" src="${escapeHtml(fav)}" alt="">`
+        ? thumbImgTag(fav, '', 'class="thumb-fav-corner"')
         : '';
     return `<div class="thumb-box js-open-tab" data-url="${escapeHtml(entry.url)}" title="Открыть в браузере">${thumbImg}${cornerFav}</div>`;
 }
@@ -310,11 +362,11 @@ function getMapClusterNames(filteredEntries) {
 
 function renderMapCardHtml(entry) {
     const thumb = getThumbSrc(entry);
-    const fav = getFaviconUrl(entry);
+    const fav = getLocalOrRemoteFavicon(entry);
     const st = entry.user?.status || 'pending';
     const imgHtml = thumb
-        ? `<img src="${escapeHtml(thumb)}" alt="" draggable="false">`
-        : (fav ? `<img src="${escapeHtml(fav)}" style="width:20px;height:20px;object-fit:contain;" alt="" draggable="false">` : '🔗');
+        ? thumbImgTag(thumb, fav, 'draggable="false"')
+        : (fav ? thumbImgTag(fav, '', 'draggable="false"', 'width:20px;height:20px;object-fit:contain;') : '🔗');
     return `
     <div class="map-card js-open-tab" draggable="true" data-id="${escapeHtml(entry.id)}" data-url="${escapeHtml(entry.url)}" title="${escapeHtml(entry.ai?.summary || entry.title)}">
         <div class="map-card-thumb">${imgHtml}</div>

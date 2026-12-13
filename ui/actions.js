@@ -42,6 +42,11 @@ function setupEventListeners() {
     
     document.getElementById('btn-welcome-cancel').addEventListener('click', showMainUI);
     
+    // Прокси: изменение чекбокса/адреса применяется сразу; кнопка — проверка связи.
+    document.getElementById('chk-use-proxy')?.addEventListener('change', saveProxySettingsFromUi);
+    document.getElementById('proxy-url-input')?.addEventListener('change', saveProxySettingsFromUi);
+    document.getElementById('btn-test-proxy')?.addEventListener('click', testProxyFromUi);
+
     document.getElementById('gear-btn').addEventListener('click', async () => {
         const settingsPanel = document.getElementById('settings-panel');
 
@@ -686,6 +691,68 @@ function loadAiSettings() {
     })().catch((e) => {
         systemLog('error', 'Не удалось загрузить список моделей: ' + e);
     });
+}
+
+// --- Единый прокси приложения (SSOT — proxy_settings.json, Rust net_proxy) ---
+// Включён — весь трафик хоста через прокси; выключен — напрямую. Применяется
+// сразу при сохранении (без перезапуска): Rust держит политику в памяти.
+async function loadProxySettings() {
+    if (!window.isTauri) return;
+    try {
+        const s = await tauriInvoke('get_proxy_settings');
+        const chk = document.getElementById('chk-use-proxy');
+        const inp = document.getElementById('proxy-url-input');
+        if (chk) chk.checked = !!s.enabled;
+        if (inp) inp.value = s.url || '';
+        updateProxyStatusText();
+    } catch (e) {
+        systemLog('error', 'Не удалось загрузить настройки прокси: ' + e);
+    }
+}
+
+function updateProxyStatusText(msg) {
+    const el = document.getElementById('proxy-test-status');
+    if (!el) return;
+    if (msg) { el.textContent = msg; return; }
+    const chk = document.getElementById('chk-use-proxy');
+    const inp = document.getElementById('proxy-url-input');
+    const on = chk && chk.checked;
+    const url = inp ? inp.value.trim() : '';
+    el.textContent = on
+        ? (url ? `Через прокси: ${url}` : 'Прокси включён, но адрес не указан')
+        : 'Выключен — приложение ходит напрямую.';
+}
+
+async function saveProxySettingsFromUi() {
+    if (!window.isTauri) return;
+    const chk = document.getElementById('chk-use-proxy');
+    const inp = document.getElementById('proxy-url-input');
+    const settings = {
+        enabled: !!(chk && chk.checked),
+        url: inp ? inp.value.trim() : '',
+    };
+    try {
+        await tauriInvoke('set_proxy_settings', { settings });
+        updateProxyStatusText();
+        systemLog('info', settings.enabled ? `Прокси включён: ${settings.url}` : 'Прокси выключен, трафик напрямую');
+    } catch (e) {
+        updateProxyStatusText('Ошибка: ' + e);
+        systemLog('error', 'Не удалось сохранить настройки прокси: ' + e);
+    }
+}
+
+async function testProxyFromUi() {
+    const el = document.getElementById('proxy-test-status');
+    if (el) el.textContent = 'Проверка связи…';
+    // Сначала сохранить текущее состояние полей, потом тестировать реальный путь.
+    await saveProxySettingsFromUi();
+    if (!window.isTauri) return;
+    try {
+        const res = await tauriInvoke('test_proxy_connection');
+        updateProxyStatusText('✓ ' + res);
+    } catch (e) {
+        updateProxyStatusText('✗ ' + e);
+    }
 }
 
 async function saveAiSettings() {

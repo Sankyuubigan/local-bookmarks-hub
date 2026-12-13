@@ -9,6 +9,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     initLazyLoading();
     await loadData(true);
     await loadAiSettings();
+    await loadProxySettings();
     if (typeof initTasksModule === 'function') await initTasksModule();
     if (typeof switchAppZone === 'function') switchAppZone('tasks');
     setupTabs();
