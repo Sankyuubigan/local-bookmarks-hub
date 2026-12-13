@@ -232,7 +232,13 @@ function deduplicateSources(sources) {
             domain: s.domain || '',
             note: s.note || '',
             origin: s.origin || 'manual',
-            added_at: s.added_at || new Date().toISOString()
+            added_at: s.added_at || new Date().toISOString(),
+            favicon: s.favicon || '',
+            preview_img: s.preview_img || '',
+            kind: s.kind || '',
+            use_case: s.use_case || '',
+            tags: Array.isArray(s.tags) ? s.tags : [],
+            summary_text: s.summary_text || ''
         });
     }
     return out;
@@ -272,42 +278,42 @@ function renderAttachExistingTasksList() {
     `).join('');
 }
 
-async function finalizeTriageAfterAttach() {
-    const ids = attachModalState?.triageTabIds || [];
-    if (!ids.length || !window.isTauri) return;
-    const removeChecked = document.getElementById('attach-remove-from-triage')?.checked || false;
-    try {
-        if (removeChecked) {
-            await tauriInvoke('delete_tab_entries', { ids });
+async function finalizeMovedSourcesAfterAttach() {
+    const triageIds = attachModalState?.triageTabIds || [];
+    if (triageIds.length > 0) {
+        try {
+            if (window.isTauri) {
+                await tauriInvoke('delete_tab_entries', { ids: triageIds });
+            }
             if (typeof triageEntries !== 'undefined' && Array.isArray(triageEntries)) {
-                const idSet = new Set(ids);
+                const idSet = new Set(triageIds);
                 triageEntries = triageEntries.filter((e) => !idSet.has(e.id));
                 if (typeof triageSelectedIds !== 'undefined') {
-                    ids.forEach((id) => triageSelectedIds.delete(id));
+                    triageIds.forEach((id) => triageSelectedIds.delete(id));
                 }
             }
-        } else {
-            await tauriInvoke('mark_tabs_status', { ids, status: 'attached_to_task' });
-            if (typeof triageEntries !== 'undefined' && Array.isArray(triageEntries)) {
-                const idSet = new Set(ids);
-                for (const e of triageEntries) {
-                    if (idSet.has(e.id)) {
-                        e.user = e.user || {};
-                        e.user.status = 'attached_to_task';
-                    }
-                }
-            }
+            if (typeof renderTriageAll === 'function') renderTriageAll();
+        } catch (e) {
+            systemLog('error', `Не удалось удалить перенесённые вкладки из tabs.jsonl: ${e.message || e}`);
+            alert(`Источники добавлены в задачу, но не удалось удалить вкладки из tabs.jsonl: ${e.message || e}`);
         }
-        if (typeof renderTriageAll === 'function') renderTriageAll();
-    } catch (e) {
-        systemLog('error', `Не удалось обновить статус вкладок после привязки: ${e.message || e}`);
+    }
+
+    const bmIds = attachModalState?.bookmarkIds || [];
+    if (bmIds.length > 0 && typeof window.removeMovedBookmarksByIds === 'function') {
+        try {
+            await window.removeMovedBookmarksByIds(bmIds);
+        } catch (e) {
+            systemLog('error', `Не удалось удалить перенесённые закладки из БД: ${e.message || e}`);
+            alert(`Источники добавлены в задачу, но не удалось удалить закладки из БД: ${e.message || e}`);
+        }
     }
 }
 
 window.openAttachToTaskModal = async function (rawSources, options = {}) {
     const sources = deduplicateSources(rawSources);
     if (sources.length === 0) {
-        alert('Не найдено ссылок для закрепления за задачей.');
+        alert('Не найдено ссылок для перемещения в задачу.');
         return;
     }
 
@@ -318,6 +324,7 @@ window.openAttachToTaskModal = async function (rawSources, options = {}) {
     attachModalState = {
         sources,
         triageTabIds: Array.isArray(options.triageTabIds) ? options.triageTabIds : [],
+        bookmarkIds: Array.isArray(options.bookmarkIds) ? options.bookmarkIds : [],
         selectedLayer: options.defaultLayer || 'frozen',
         selectedFriction: options.defaultFriction || 'sticky'
     };
@@ -326,7 +333,12 @@ window.openAttachToTaskModal = async function (rawSources, options = {}) {
     if (preview) {
         const itemsHtml = sources.slice(0, 6).map((s) => `<div>• ${escTaskHtml(s.title)}</div>`).join('');
         const more = sources.length > 6 ? `<div style="color:#888;">… и ещё ${sources.length - 6}</div>` : '';
-        preview.innerHTML = `<div style="font-weight:700; color:#7eb8f7; margin-bottom:4px;">Источников к закреплению: ${sources.length}</div>${itemsHtml}${more}`;
+        const moveHint = attachModalState.triageTabIds.length > 0
+            ? 'Будут перемещены из разбора вкладок в задачу'
+            : (attachModalState.bookmarkIds.length > 0
+                ? 'Будут перемещены из закладок в задачу'
+                : 'Источников к перемещению');
+        preview.innerHTML = `<div style="font-weight:700; color:#7eb8f7; margin-bottom:4px;">${moveHint}: ${sources.length}</div>${itemsHtml}${more}`;
     }
 
     const searchInput = document.getElementById('attach-task-search');
@@ -337,13 +349,6 @@ window.openAttachToTaskModal = async function (rawSources, options = {}) {
     if (sphereInput) sphereInput.value = options.defaultSphere || '';
     const noteInput = document.getElementById('attach-new-note');
     if (noteInput) noteInput.value = options.defaultNote || '';
-
-    const cleanupWrap = document.getElementById('attach-triage-cleanup-wrap');
-    if (cleanupWrap) {
-        cleanupWrap.classList.toggle('hidden', attachModalState.triageTabIds.length === 0);
-    }
-    const cleanupChk = document.getElementById('attach-remove-from-triage');
-    if (cleanupChk) cleanupChk.checked = false;
 
     document.querySelectorAll('.js-attach-layer-btn').forEach((b) => {
         b.classList.toggle('active', b.dataset.layer === attachModalState.selectedLayer);
@@ -558,12 +563,29 @@ function setupTasksListeners() {
                 return;
             }
 
+            const viewSum = e.target.closest('.js-view-task-source-summary');
+            if (viewSum && activeTaskDrawerId) {
+                const task = findTaskById(activeTaskDrawerId);
+                const idx = parseInt(viewSum.dataset.idx, 10);
+                const src = task?.sources?.[idx];
+                if (src?.summary_text && typeof window.openSummaryModalReadOnly === 'function') {
+                    window.openSummaryModalReadOnly(src.summary_text);
+                }
+                return;
+            }
+
             const rmSrc = e.target.closest('.js-remove-task-source');
             if (rmSrc && activeTaskDrawerId) {
                 const task = findTaskById(activeTaskDrawerId);
                 if (!task) return;
                 const idx = parseInt(rmSrc.dataset.idx, 10);
-                if (!Number.isNaN(idx)) {
+                if (!Number.isNaN(idx) && task.sources?.[idx]) {
+                    const src = task.sources[idx];
+                    const msg = `Удалить «${src.title || src.url}» из задачи?`;
+                    const ok = window.isTauri
+                        ? await ask(msg, { title: 'Подтверждение', kind: 'warning' })
+                        : confirm(msg);
+                    if (!ok) return;
                     task.sources.splice(idx, 1);
                     await saveSingleTask(task);
                     renderTasksAll();
@@ -637,12 +659,12 @@ function setupTasksListeners() {
                 if (t) t.sources = deduplicateSources([...(t.sources || []), ...attachModalState.sources]);
                 await persistTasksBrowserFallback();
             }
-            await finalizeTriageAfterAttach();
+            await finalizeMovedSourcesAfterAttach();
             renderTasksAll();
             closeAttachToTaskModal();
-            showExportStatus('📌 Источники закреплены за задачей');
+            showExportStatus('📌 Закладки перемещены в задачу');
         } catch (err) {
-            alert(`Ошибка закрепления: ${err.message || err}`);
+            alert(`Ошибка перемещения: ${err.message || err}`);
         }
     });
 
@@ -684,10 +706,10 @@ function setupTasksListeners() {
                 tasksList.unshift(newTask);
                 await persistTasksBrowserFallback();
             }
-            await finalizeTriageAfterAttach();
+            await finalizeMovedSourcesAfterAttach();
             renderTasksAll();
             closeAttachToTaskModal();
-            showExportStatus('📌 Дело создано и источники закреплены');
+            showExportStatus('📌 Дело создано, закладки перемещены');
         } catch (err) {
             alert(`Ошибка создания задачи: ${err.message || err}`);
         }

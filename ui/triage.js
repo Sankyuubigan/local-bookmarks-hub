@@ -84,14 +84,25 @@ function getFilteredTriageEntries() {
 }
 
 function triageEntryToTaskSource(entry) {
+    const noteParts = [];
+    if (entry.user?.intent) noteParts.push(entry.user.intent);
+    const aiSum = entry.ai?.summary || entry.description || '';
+    if (aiSum && aiSum !== entry.user?.intent) noteParts.push(aiSum);
+
     return {
         id: entry.id || '',
         url: entry.url,
         title: entry.title || entry.url,
         domain: entry.domain || '',
-        note: entry.user?.intent || entry.ai?.summary || entry.description || '',
+        note: noteParts.join(' — '),
         origin: 'triage',
-        added_at: new Date().toISOString()
+        added_at: new Date().toISOString(),
+        favicon: entry.favicon || '',
+        preview_img: entry.preview_img || entry.screenshot_img || '',
+        kind: entry.ai?.kind || '',
+        use_case: entry.ai?.use_case || '',
+        tags: Array.isArray(entry.ai?.tags) ? entry.ai.tags : [],
+        summary_text: ''
     };
 }
 

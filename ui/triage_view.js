@@ -253,7 +253,7 @@ function renderTriageTable(filteredEntries) {
                         <button class="v-btn ${st === 'drop' ? 'active-drop' : ''} js-set-status" data-id="${escapeHtml(entry.id)}" data-status="drop">Drop</button>
                     </div>
                     <div class="verdict-actions-row">
-                        <button class="cluster-mini-btn js-entry-to-task" data-id="${escapeHtml(entry.id)}" title="Закрепить за задачей / Создать дело" style="color:#7eb8f7;">📌</button>
+                        <button class="cluster-mini-btn js-entry-to-task" data-id="${escapeHtml(entry.id)}" title="Переместить в задачу / Создать дело" style="color:#7eb8f7;">📌</button>
                         <button class="cluster-mini-btn js-push-one-db" data-id="${escapeHtml(entry.id)}" style="flex:1; color:#7ee787;">${st === 'archived_to_db' ? '✓ В БД' : '📥 В БД'}</button>
                         <button class="cluster-mini-btn js-delete-one" data-id="${escapeHtml(entry.id)}" title="Убрать из JSONL">🗑️</button>
                     </div>
@@ -272,7 +272,7 @@ function renderTriageTable(filteredEntries) {
                 <div class="cluster-actions">
                     <button class="cluster-mini-btn js-cluster-select" data-cluster="${escapeHtml(clusterName)}">☑ Выбрать всё</button>
                     <button class="cluster-mini-btn js-cluster-keep" data-cluster="${escapeHtml(clusterName)}">✓ Все в Keep</button>
-                    <button class="cluster-mini-btn js-cluster-to-task" data-cluster="${escapeHtml(clusterName)}" style="color:#7eb8f7;">📌 В задачу</button>
+                    <button class="cluster-mini-btn js-cluster-to-task" data-cluster="${escapeHtml(clusterName)}" title="Переместить группу в задачу / Создать дело" style="color:#7eb8f7;">📌 В задачу</button>
                     <button class="cluster-mini-btn js-cluster-push" data-cluster="${escapeHtml(clusterName)}">📥 Группу в БД</button>
                 </div>
             </div>
@@ -323,7 +323,7 @@ function renderMapCardHtml(entry) {
             <div class="map-card-sub">${escapeHtml(entry.domain)} · ${escapeHtml(STATUS_LABELS[st] || st)}</div>
         </div>
         <span class="kind-badge kind-${escapeHtml(entry.ai?.kind || 'article')}">${escapeHtml(KIND_LABELS[entry.ai?.kind || 'article'] || '')}</span>
-        <button class="map-card-pin js-entry-to-task" data-id="${escapeHtml(entry.id)}" title="Закрепить за задачей / Создать дело">📌</button>
+        <button class="map-card-pin js-entry-to-task" data-id="${escapeHtml(entry.id)}" title="Переместить в задачу / Создать дело">📌</button>
     </div>`;
 }
 
@@ -352,7 +352,7 @@ function renderTriageClusterMap(filteredEntries) {
             ? ''
             : `<button class="cluster-mini-btn js-delete-cluster" data-cluster="${escapeHtml(clusterName)}" title="Удалить кластер (записи — в корзину)">✕</button>`;
         const pinClusterBtn = items.length > 0
-            ? `<button class="cluster-mini-btn js-cluster-to-task" data-cluster="${escapeHtml(clusterName)}" style="color:#7eb8f7;" title="Закрепить весь кластер за задачей / Создать дело">📌 В задачу</button>`
+            ? `<button class="cluster-mini-btn js-cluster-to-task" data-cluster="${escapeHtml(clusterName)}" style="color:#7eb8f7;" title="Переместить весь кластер в задачу / Создать дело">📌 В задачу</button>`
             : '';
         return `
         <div class="map-island js-drop-target" data-cluster="${escapeHtml(clusterName)}">

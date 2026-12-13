@@ -251,19 +251,35 @@ function renderTaskDetailDrawer(task) {
     const sources = task.sources || [];
 
     const sourcesHtml = sources.length > 0
-        ? sources.map((src, idx) => `
+        ? sources.map((src, idx) => {
+            const thumbUrl = src.preview_img || '';
+            const favUrl = src.favicon || '';
+            const tags = Array.isArray(src.tags) ? src.tags : [];
+            const kind = (src.kind || '').trim();
+            const thumbHtml = thumbUrl
+                ? `<div class="task-source-thumb js-open-task-source" data-url="${escTaskHtml(src.url)}" title="Открыть ссылку"><img src="${escTaskHtml(thumbUrl)}" alt=""></div>`
+                : (favUrl
+                    ? `<div class="task-source-favbox js-open-task-source" data-url="${escTaskHtml(src.url)}" title="Открыть ссылку"><img src="${escTaskHtml(favUrl)}" alt=""></div>`
+                    : '');
+            return `
             <div class="task-source-card">
+                ${thumbHtml}
                 <div class="task-source-main">
                     <div class="task-source-title js-open-task-source" data-url="${escTaskHtml(src.url)}">${escTaskHtml(src.title || src.url)}</div>
                     <div class="task-source-meta">
+                        ${kind ? `<span class="kind-badge kind-${escTaskHtml(kind)}">${escTaskHtml((typeof KIND_LABELS !== 'undefined' && KIND_LABELS[kind]) || kind)}</span>` : ''}
                         ${src.domain ? `<span class="domain-chip">${escTaskHtml(src.domain)}</span>` : ''}
                         <span>${escTaskHtml(ORIGIN_LABELS[src.origin] || src.origin || 'Ссылка')}</span>
                     </div>
                     ${src.note ? `<div class="task-source-note">${escTaskHtml(src.note)}</div>` : ''}
+                    ${src.use_case ? `<div class="task-source-usecase">💡 ${escTaskHtml(src.use_case)}</div>` : ''}
+                    ${tags.length > 0 ? `<div class="task-source-tags">${tags.map((t) => `<span class="row-tag">#${escTaskHtml(t)}</span>`).join('')}</div>` : ''}
+                    ${src.summary_text ? `<div style="margin-top:5px;"><button class="cluster-mini-btn js-view-task-source-summary" data-idx="${idx}" style="color:#7ee787;">🧠 Читать саммари</button></div>` : ''}
                 </div>
-                <button class="cluster-mini-btn js-remove-task-source" data-idx="${idx}" title="Открепить источник">✕</button>
-            </div>`).join('')
-        : `<div style="font-size:12px; color:#777;">К этой задаче пока не прикреплено ни одной ссылки.</div>`;
+                <button class="cluster-mini-btn js-remove-task-source" data-idx="${idx}" title="Удалить источник из задачи">✕</button>
+            </div>`;
+        }).join('')
+        : `<div style="font-size:12px; color:#777;">В этой задаче пока нет сохранённых закладок и ссылок.</div>`;
 
     body.innerHTML = `
         <div class="drawer-field">
@@ -310,7 +326,7 @@ function renderTaskDetailDrawer(task) {
 
         <div class="drawer-sources-box">
             <div style="display:flex; justify-content:space-between; align-items:center;">
-                <span style="font-size:12px; font-weight:700; color:#ddd;">📎 Прикреплённые источники (${sources.length})</span>
+                <span style="font-size:12px; font-weight:700; color:#ddd;">📎 Сохранённые вкладки и ссылки (${sources.length})</span>
             </div>
             ${sourcesHtml}
             <div class="task-source-add-row">

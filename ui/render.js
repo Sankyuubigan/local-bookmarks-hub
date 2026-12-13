@@ -193,7 +193,7 @@ function renderChildren(items) {
                 <div class="compact-icon action-open" data-id="${item.id}">📁</div>
                 <div class="compact-title action-open" data-id="${item.id}">${item.title}</div>
                 <div class="card-actions">
-                    <button class="icon-btn action-pin-to-task" data-id="${item.id}" title="Закрепить за задачей / Создать дело">📌</button>
+                    <button class="icon-btn action-pin-to-task" data-id="${item.id}" title="Переместить в задачу / Создать дело">📌</button>
                     <button class="icon-btn action-edit" data-id="${item.id}">✏️</button>
                     <button class="icon-btn action-delete" data-id="${item.id}">🗑️</button>
                 </div>
@@ -272,7 +272,7 @@ function createBookmarkCard(item) {
                 ${dateDisplay}
                 <div class="card-actions">
                     <button class="icon-btn ${summaryBtnClass} action-summary" data-id="${item.id}" title="${summaryTitle}">${summaryIcon}</button>
-                    <button class="icon-btn action-pin-to-task" data-id="${item.id}" title="Закрепить за задачей / Создать дело">📌</button>
+                    <button class="icon-btn action-pin-to-task" data-id="${item.id}" title="Переместить в задачу / Создать дело">📌</button>
                     <button class="icon-btn action-toggle" data-id="${item.id}" title="Отметить просмотренным">✔️</button>
                     <button class="icon-btn action-edit" data-id="${item.id}" title="Переименовать">✏️</button>
                     <button class="icon-btn action-delete" data-id="${item.id}" title="Удалить">🗑️</button>
@@ -286,7 +286,7 @@ function createBookmarkCard(item) {
             <div class="compact-icon action-open" data-id="${item.id}" data-url="${item.url}">🔗</div>
             <div class="compact-title action-open" data-id="${item.id}" data-url="${item.url}">${item.title}</div>
             <div class="card-actions">
-                <button class="icon-btn action-pin-to-task" data-id="${item.id}" title="Закрепить за задачей / Создать дело">📌</button>
+                <button class="icon-btn action-pin-to-task" data-id="${item.id}" title="Переместить в задачу / Создать дело">📌</button>
                 <button class="icon-btn action-edit" data-id="${item.id}">✏️</button>
                 <button class="icon-btn action-delete" data-id="${item.id}">🗑️</button>
             </div>`;

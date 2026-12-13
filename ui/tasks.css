@@ -597,6 +597,67 @@
     line-height: 1.35;
 }
 
+.task-source-thumb {
+    width: 64px;
+    height: 42px;
+    border-radius: 5px;
+    overflow: hidden;
+    background: #232730;
+    border: 1px solid #323846;
+    flex-shrink: 0;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.task-source-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.task-source-favbox {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    overflow: hidden;
+    background: #232730;
+    border: 1px solid #323846;
+    flex-shrink: 0;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 2px;
+}
+
+.task-source-favbox img {
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+    display: block;
+}
+
+.task-source-usecase {
+    margin-top: 4px;
+    font-size: 11px;
+    color: #7fb9f5;
+    line-height: 1.35;
+}
+
+.task-source-tags {
+    margin-top: 5px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.task-source-tags .row-tag {
+    cursor: default;
+}
+
 .task-source-add-row {
     display: flex;
     flex-direction: column;

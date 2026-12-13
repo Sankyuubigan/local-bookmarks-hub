@@ -290,12 +290,15 @@ function setupEventListeners() {
     document.getElementById('btn-close-summary').addEventListener('click', () => {
         document.getElementById('summary-modal').classList.add('hidden');
         currentSummaryItemId = null;
+        window.currentModalSummaryText = null;
+        document.getElementById('btn-delete-summary')?.classList.remove('hidden');
     });
 
     document.getElementById('btn-copy-summary').addEventListener('click', () => {
-        const item = findItemById(db, currentSummaryItemId);
-        if (item && item.summaryText) {
-            navigator.clipboard.writeText(item.summaryText);
+        const item = currentSummaryItemId ? findItemById(db, currentSummaryItemId) : null;
+        const textToCopy = item?.summaryText || window.currentModalSummaryText || '';
+        if (textToCopy) {
+            navigator.clipboard.writeText(textToCopy);
             const btn = document.getElementById('btn-copy-summary');
             btn.innerText = '✅ Скопировано';
             setTimeout(() => btn.innerText = '📋 Скопировать', 2000);
@@ -731,6 +734,8 @@ async function handleSummaryAction(itemId) {
 
     if (item.summaryText) {
         currentSummaryItemId = item.id;
+        window.currentModalSummaryText = null;
+        document.getElementById('btn-delete-summary')?.classList.remove('hidden');
         document.getElementById('summary-content').innerHTML = renderMarkdown(item.summaryText);
         document.getElementById('summary-modal').classList.remove('hidden');
     } else {
@@ -803,6 +808,15 @@ async function handleSummaryAction(itemId) {
     }
 }
 
+window.openSummaryModalReadOnly = function (markdownText) {
+    if (!markdownText) return;
+    currentSummaryItemId = null;
+    window.currentModalSummaryText = markdownText;
+    document.getElementById('btn-delete-summary')?.classList.add('hidden');
+    document.getElementById('summary-content').innerHTML = renderMarkdown(markdownText);
+    document.getElementById('summary-modal').classList.remove('hidden');
+};
+
 function bookmarkNodeToSource(item) {
     let domain = '';
     try {
@@ -810,17 +824,85 @@ function bookmarkNodeToSource(item) {
     } catch (_) {
         domain = item.channel || '';
     }
-    const rawNote = item.intent || (item.summaryText ? item.summaryText.slice(0, 220) : '');
+    const isYt = item.type === 'youtube';
+    const videoId = isYt ? extractYouTubeId(item.url) : '';
+    const previewImg = videoId ? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg` : '';
     return {
         id: item.id || '',
         url: item.url,
         title: item.title || item.url,
         domain,
-        note: rawNote,
+        note: item.intent || '',
         origin: 'bookmark',
-        added_at: new Date().toISOString()
+        added_at: new Date().toISOString(),
+        favicon: '',
+        preview_img: previewImg,
+        kind: isYt ? 'media' : '',
+        use_case: '',
+        tags: Array.isArray(item.tags) ? item.tags : [],
+        summary_text: item.summaryText || ''
     };
 }
+
+window.removeMovedBookmarksByIds = async function (ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    const targetSet = new Set(ids);
+    const removedFolderIds = new Set();
+
+    function collectFolderIds(folderNode) {
+        removedFolderIds.add(folderNode.id);
+        if (Array.isArray(folderNode.children)) {
+            for (const c of folderNode.children) {
+                if (c.type === 'folder') collectFolderIds(c);
+            }
+        }
+    }
+
+    function pruneAllInside(nodes) {
+        const kept = [];
+        for (const node of nodes) {
+            if (node.type === 'folder') {
+                if (node.id === 'root' || node.id === 'inbox') {
+                    if (Array.isArray(node.children)) node.children = pruneAllInside(node.children);
+                    kept.push(node);
+                } else {
+                    collectFolderIds(node);
+                }
+            }
+        }
+        return kept;
+    }
+
+    function pruneChildren(nodes) {
+        const kept = [];
+        for (const node of nodes) {
+            if (targetSet.has(node.id)) {
+                if (node.type === 'folder' && (node.id === 'root' || node.id === 'inbox')) {
+                    if (Array.isArray(node.children)) node.children = pruneAllInside(node.children);
+                    kept.push(node);
+                } else if (node.type === 'folder') {
+                    collectFolderIds(node);
+                }
+                continue;
+            }
+            if (node.type === 'folder' && Array.isArray(node.children)) {
+                node.children = pruneChildren(node.children);
+            }
+            kept.push(node);
+        }
+        return kept;
+    }
+
+    db = pruneChildren(db);
+    ids.forEach((id) => selectedIds.delete(id));
+    await saveData();
+
+    if (removedFolderIds.has(currentFolderId) || !findItemById(db, currentFolderId)) {
+        openFolder('root');
+    } else {
+        openFolder(currentFolderId);
+    }
+};
 
 function pinBookmarksToTaskByIds(ids) {
     if (!Array.isArray(ids) || ids.length === 0) return;
@@ -849,14 +931,15 @@ function pinBookmarksToTaskByIds(ids) {
     ids.forEach((itemId) => walkNode(findItemById(db, itemId)));
 
     if (sources.length === 0) {
-        alert('В выбранном элементе нет ссылок для закрепления.');
+        alert('В выбранном элементе нет ссылок для перемещения.');
         return;
     }
 
     window.openAttachToTaskModal(sources, {
         defaultTitle: defaultTitle || sources[0].title || '',
         defaultLayer: 'frozen',
-        defaultFriction: 'sticky'
+        defaultFriction: 'sticky',
+        bookmarkIds: ids
     });
 }
 

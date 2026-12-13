@@ -41,6 +41,18 @@ pub struct TaskSource {
     pub origin: String,
     #[serde(default)]
     pub added_at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub favicon: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preview_img: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub use_case: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary_text: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -477,6 +489,7 @@ mod tests {
             note: String::new(),
             origin: "triage".into(),
             added_at: "2026-01-01T00:00:00Z".into(),
+            ..Default::default()
         }];
         let incoming = vec![
             TaskSource {
@@ -518,5 +531,30 @@ mod tests {
         assert_eq!(task.status, "done");
         assert_eq!(task.friction, "sticky");
         assert!(task.completed_at.is_some());
+    }
+
+    #[test]
+    fn task_source_preserves_backward_compat_and_rich_fields() {
+        let legacy_json = r#"{"id":"src_1","url":"https://example.com","title":"Old","domain":"example.com","note":"","origin":"manual","added_at":"2026-01-01T00:00:00Z"}"#;
+        let legacy: TaskSource = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.tags.is_empty());
+        assert!(legacy.summary_text.is_empty());
+        let serialized_legacy = serde_json::to_string(&legacy).unwrap();
+        assert!(!serialized_legacy.contains("summary_text"));
+
+        let rich = TaskSource {
+            url: "https://example.com/docs".into(),
+            title: "Docs".into(),
+            kind: "docs".into(),
+            tags: vec!["rust".into()],
+            summary_text: "Полное саммари".into(),
+            ..Default::default()
+        };
+        let serialized_rich = serde_json::to_string(&rich).unwrap();
+        assert!(serialized_rich.contains("summary_text"));
+        let decoded_rich: TaskSource = serde_json::from_str(&serialized_rich).unwrap();
+        assert_eq!(decoded_rich.kind, "docs");
+        assert_eq!(decoded_rich.tags, vec!["rust"]);
+        assert_eq!(decoded_rich.summary_text, "Полное саммари");
     }
 }
