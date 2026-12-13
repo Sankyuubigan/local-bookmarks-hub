@@ -21,10 +21,103 @@ try {
     }
 } catch (e) { /* битый реестр не должен ронять страницу */ }
 
+// Фиксированный порядок кластеров: перетаскивание вкладок между островами
+// и изменение их количества не меняют расположение кластеров на экране.
+let triageClusterOrder = [];
+try {
+    const parsedOrder = JSON.parse(localStorage.getItem('triage_cluster_order') || '[]');
+    if (Array.isArray(parsedOrder)) {
+        const seenOrder = new Set();
+        for (const n of parsedOrder) {
+            if (typeof n === 'string') {
+                const clean = n.trim();
+                if (clean && clean !== TRIAGE_TRASH_NAME && !seenOrder.has(clean)) {
+                    seenOrder.add(clean);
+                    triageClusterOrder.push(clean);
+                }
+            }
+        }
+    }
+} catch (e) { /* битый порядок не должен ронять страницу */ }
+
 function saveTriageUserClusters() {
     try {
         localStorage.setItem('triage_user_clusters', JSON.stringify(triageUserClusters));
     } catch (e) { /* localStorage недоступен — реестр живёт только в памяти */ }
+}
+
+function saveTriageClusterOrder() {
+    try {
+        localStorage.setItem('triage_cluster_order', JSON.stringify(triageClusterOrder));
+    } catch (e) { /* localStorage недоступен — порядок живёт только в памяти */ }
+}
+
+function syncTriageClusterOrder(entries) {
+    const seen = new Set(triageClusterOrder);
+    let changed = false;
+    const add = (name) => {
+        const clean = typeof name === 'string' ? name.trim() : '';
+        if (!clean || clean === TRIAGE_TRASH_NAME || seen.has(clean)) return;
+        seen.add(clean);
+        triageClusterOrder.push(clean);
+        changed = true;
+    };
+    for (const n of triageUserClusters) add(n);
+    for (const e of entries || []) add((e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER);
+    if (changed) saveTriageClusterOrder();
+}
+
+function getEmptyTriageClusterNames() {
+    const nonEmpty = new Set(
+        triageEntries.map((e) => (e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER)
+    );
+    return triageClusterOrder.filter((name) => name !== TRIAGE_TRASH_NAME && !nonEmpty.has(name));
+}
+
+function pruneEmptyTriageClusters({ keepUserClusters = true } = {}) {
+    const nonEmpty = new Set(
+        triageEntries.map((e) => (e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER)
+    );
+    const userSet = new Set(triageUserClusters);
+    const nextOrder = triageClusterOrder.filter((name) => {
+        if (nonEmpty.has(name)) return true;
+        return keepUserClusters && userSet.has(name);
+    });
+    if (nextOrder.length !== triageClusterOrder.length) {
+        triageClusterOrder = nextOrder;
+        saveTriageClusterOrder();
+    }
+    if (!keepUserClusters) {
+        const nextUser = triageUserClusters.filter((name) => nonEmpty.has(name));
+        if (nextUser.length !== triageUserClusters.length) {
+            triageUserClusters = nextUser;
+            saveTriageUserClusters();
+        }
+    }
+}
+
+function updateEmptyClustersButton() {
+    const btn = document.getElementById('btn-triage-clear-empty');
+    if (!btn) return;
+    const empty = getEmptyTriageClusterNames();
+    if (empty.length > 0 && triageEntries.length > 0) {
+        btn.textContent = `🧹 Убрать пустые (${empty.length})`;
+        btn.classList.remove('hidden');
+    } else {
+        btn.classList.add('hidden');
+    }
+}
+
+function reorderTriageCluster(sourceName, targetName, insertAfter) {
+    if (!sourceName || !targetName || sourceName === targetName) return;
+    if (sourceName === TRIAGE_TRASH_NAME || targetName === TRIAGE_TRASH_NAME) return;
+    const next = triageClusterOrder.filter((n) => n !== sourceName);
+    const targetIdx = next.indexOf(targetName);
+    if (targetIdx === -1) return;
+    next.splice(insertAfter ? targetIdx + 1 : targetIdx, 0, sourceName);
+    triageClusterOrder = next;
+    saveTriageClusterOrder();
+    renderTriageAll();
 }
 
 function setTriageViewMode(mode) {
@@ -137,7 +230,9 @@ function updateBulkBar() {
 }
 
 function renderTriageAll() {
+    syncTriageClusterOrder(triageEntries);
     updateTriageBadges();
+    updateEmptyClustersButton();
     const filtered = getFilteredTriageEntries();
     renderTriageFacets(triageEntries, filtered);
     if (triageViewMode === 'map') {
@@ -316,7 +411,9 @@ function findEntryById(id) {
 // Перемещение одной записи в кластер с оптимистичным обновлением UI:
 // локально двигаем сразу, при ошибке сохранения откатываем и честно пишем в лог.
 async function moveEntryToCluster(entry, clusterName) {
-    const prev = entry.ai?.cluster || '';
+    const prevRaw = entry.ai?.cluster || '';
+    const prevEffective = prevRaw.trim() || TRIAGE_DEFAULT_CLUSTER;
+    if (prevEffective === clusterName && prevRaw.trim() === clusterName) return;
     entry.ai = entry.ai || {};
     entry.ai.cluster = clusterName;
     renderTriageAll();
@@ -324,7 +421,7 @@ async function moveEntryToCluster(entry, clusterName) {
         try {
             await tauriInvoke('update_tab_entry', { entry });
         } catch (e) {
-            entry.ai.cluster = prev;
+            entry.ai.cluster = prevRaw;
             systemLog('error', `Не удалось переместить вкладку в «${clusterName}»: ${e.message || e}`);
             renderTriageAll();
         }
@@ -378,6 +475,19 @@ async function runTabsAiAnalysis() {
             }
         });
         await refreshTriageData();
+        if (reanalyzeAll) {
+            pruneEmptyTriageClusters({ keepUserClusters: true });
+            renderTriageAll();
+        } else {
+            const hasDefaultItems = triageEntries.some(
+                (e) => ((e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER) === TRIAGE_DEFAULT_CLUSTER
+            );
+            if (!hasDefaultItems && triageClusterOrder.includes(TRIAGE_DEFAULT_CLUSTER)) {
+                triageClusterOrder = triageClusterOrder.filter((n) => n !== TRIAGE_DEFAULT_CLUSTER);
+                saveTriageClusterOrder();
+                renderTriageAll();
+            }
+        }
         const bd = res?.errorBreakdown || {};
         const bdText = ` (транспорт: ${bd.transport || 0}, пустой length: ${bd.empty_length || 0}, парсинг JSON: ${bd.json_parse || 0})`;
         const batchesText = res?.batches ? ` Запросов к модели: ${res.batches}` : '';
@@ -422,7 +532,7 @@ function setupTriageListeners() {
             systemLog('error', `Имя «${name}» зарезервировано`);
             return;
         }
-        const taken = new Set(triageUserClusters);
+        const taken = new Set([...triageClusterOrder, ...triageUserClusters]);
         for (const e of triageEntries) taken.add((e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER);
         if (taken.has(name)) {
             systemLog('error', `Кластер «${name}» уже существует`);
@@ -430,7 +540,16 @@ function setupTriageListeners() {
         }
         triageUserClusters.push(name);
         saveTriageUserClusters();
+        if (!triageClusterOrder.includes(name)) {
+            triageClusterOrder.push(name);
+            saveTriageClusterOrder();
+        }
         setTriageViewMode('map');
+    });
+
+    document.getElementById('btn-triage-clear-empty')?.addEventListener('click', () => {
+        pruneEmptyTriageClusters({ keepUserClusters: false });
+        renderTriageAll();
     });
 
     document.getElementById('btn-triage-change-jsonl')?.addEventListener('click', async () => {
@@ -439,6 +558,8 @@ function setupTriageListeners() {
         if (selected) {
             await tauriInvoke('set_tabs_jsonl_path', { path: selected });
             await refreshTriageData();
+            pruneEmptyTriageClusters({ keepUserClusters: true });
+            renderTriageAll();
         }
     });
 
@@ -760,7 +881,7 @@ function setupTriageListeners() {
             }
         });
 
-        // Переименование кластера (✏️ в шапке острова): новое имя — всем записям + реестру.
+        // Переименование кластера (✏️ в шапке острова): новое имя — на месте старого в порядке и реестре.
         contentHost.addEventListener('click', async (e) => {
             const renameCluster = e.target.closest('.js-rename-cluster');
             if (renameCluster) {
@@ -775,18 +896,27 @@ function setupTriageListeners() {
                     systemLog('error', `Имя «${next}» зарезервировано`);
                     return;
                 }
-                const taken = new Set(triageUserClusters);
+                const taken = new Set([...triageClusterOrder, ...triageUserClusters]);
                 for (const x of triageEntries) taken.add((x.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER);
                 taken.delete(cname);
                 if (taken.has(next)) {
                     systemLog('error', `Кластер «${next}» уже существует`);
                     return;
                 }
+                if (triageUserClusters.includes(cname)) {
+                    triageUserClusters = triageUserClusters.map((n) => (n === cname ? next : n));
+                } else {
+                    triageUserClusters.push(next);
+                }
+                saveTriageUserClusters();
+                if (triageClusterOrder.includes(cname)) {
+                    triageClusterOrder = triageClusterOrder.map((n) => (n === cname ? next : n));
+                } else {
+                    triageClusterOrder.push(next);
+                }
+                saveTriageClusterOrder();
                 const items = triageEntries.filter((x) => ((x.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER) === cname);
                 await moveEntriesToCluster(items, next);
-                triageUserClusters = triageUserClusters.map((n) => (n === cname ? next : n));
-                saveTriageUserClusters();
-                renderTriageAll();
                 return;
             }
 
@@ -794,16 +924,24 @@ function setupTriageListeners() {
             if (delCluster) {
                 e.stopPropagation();
                 const cname = delCluster.dataset.cluster;
-                if (!cname || cname === TRIAGE_TRASH_NAME || cname === TRIAGE_DEFAULT_CLUSTER) return;
+                if (!cname || cname === TRIAGE_TRASH_NAME) return;
                 const items = triageEntries.filter((x) => ((x.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER) === cname);
-                const ok = window.isTauri
-                    ? await ask(`Удалить кластер «${cname}»? ${items.length} записей переедут в «${TRIAGE_TRASH_NAME}».`, { title: 'Удаление кластера', kind: 'warning' })
-                    : confirm(`Удалить кластер «${cname}»? Записей: ${items.length} — переедут в корзину.`);
-                if (!ok) return;
-                await moveEntriesToCluster(items, TRIAGE_TRASH_NAME);
+                if (cname === TRIAGE_DEFAULT_CLUSTER && items.length > 0) return;
+                if (items.length > 0) {
+                    const ok = window.isTauri
+                        ? await ask(`Удалить кластер «${cname}»? ${items.length} записей переедут в «${TRIAGE_TRASH_NAME}».`, { title: 'Удаление кластера', kind: 'warning' })
+                        : confirm(`Удалить кластер «${cname}»? Записей: ${items.length} — переедут в корзину.`);
+                    if (!ok) return;
+                }
                 triageUserClusters = triageUserClusters.filter((n) => n !== cname);
                 saveTriageUserClusters();
-                renderTriageAll();
+                triageClusterOrder = triageClusterOrder.filter((n) => n !== cname);
+                saveTriageClusterOrder();
+                if (items.length > 0) {
+                    await moveEntriesToCluster(items, TRIAGE_TRASH_NAME);
+                } else {
+                    renderTriageAll();
+                }
                 return;
             }
 
@@ -825,22 +963,58 @@ function setupTriageListeners() {
             }
         });
 
-        // HTML5 drag&drop карточек между кластерами (и в корзину).
+        // HTML5 drag&drop:
+        // 1) карточек между кластерами (и в корзину);
+        // 2) самих островов за ручку ⠿ для ручной расстановки фиксированного порядка.
         let dragCardId = null;
+        let dragClusterName = null;
+        let dragClusterAfter = false;
         contentHost.addEventListener('dragstart', (e) => {
+            const handle = e.target.closest('.js-cluster-drag-handle');
+            if (handle) {
+                dragClusterName = handle.dataset.cluster || null;
+                dragCardId = null;
+                handle.closest('.map-island')?.classList.add('map-island-dragging');
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', dragClusterName || '');
+                const hdr = handle.closest('.map-island-header');
+                if (hdr && e.dataTransfer.setDragImage) {
+                    e.dataTransfer.setDragImage(hdr, 16, 16);
+                }
+                return;
+            }
             const card = e.target.closest('.map-card');
             if (!card) return;
             dragCardId = card.dataset.id;
+            dragClusterName = null;
             card.classList.add('map-card-dragging');
             e.dataTransfer.effectAllowed = 'move';
             e.dataTransfer.setData('text/plain', card.dataset.id || '');
         });
-        contentHost.addEventListener('dragend', (e) => {
-            e.target.closest('.map-card')?.classList.remove('map-card-dragging');
+        contentHost.addEventListener('dragend', () => {
+            contentHost.querySelectorAll('.map-card-dragging').forEach((el) => el.classList.remove('map-card-dragging'));
+            contentHost.querySelectorAll('.map-island-dragging').forEach((el) => el.classList.remove('map-island-dragging'));
+            contentHost.querySelectorAll('.drop-over, .cluster-drop-before, .cluster-drop-after').forEach((el) => {
+                el.classList.remove('drop-over', 'cluster-drop-before', 'cluster-drop-after');
+            });
             dragCardId = null;
-            contentHost.querySelectorAll('.drop-over').forEach((el) => el.classList.remove('drop-over'));
+            dragClusterName = null;
         });
         contentHost.addEventListener('dragover', (e) => {
+            if (dragClusterName) {
+                const island = e.target.closest('.map-island.js-drop-target');
+                if (!island || island.dataset.cluster === dragClusterName) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                const rect = island.getBoundingClientRect();
+                dragClusterAfter = e.clientX >= rect.left + rect.width / 2;
+                contentHost.querySelectorAll('.cluster-drop-before, .cluster-drop-after').forEach((el) => {
+                    if (el !== island) el.classList.remove('cluster-drop-before', 'cluster-drop-after');
+                });
+                island.classList.toggle('cluster-drop-before', !dragClusterAfter);
+                island.classList.toggle('cluster-drop-after', dragClusterAfter);
+                return;
+            }
             const target = e.target.closest('.js-drop-target');
             if (!target || !dragCardId) return;
             e.preventDefault();
@@ -851,12 +1025,32 @@ function setupTriageListeners() {
             target.classList.add('drop-over');
         });
         contentHost.addEventListener('dragleave', (e) => {
+            const island = e.target.closest('.map-island.js-drop-target');
+            if (dragClusterName && island && !island.contains(e.relatedTarget)) {
+                island.classList.remove('cluster-drop-before', 'cluster-drop-after');
+            }
             const target = e.target.closest('.js-drop-target');
             if (target && !target.contains(e.relatedTarget)) target.classList.remove('drop-over');
         });
         contentHost.addEventListener('drop', async (e) => {
+            contentHost.querySelectorAll('.drop-over, .cluster-drop-before, .cluster-drop-after').forEach((el) => {
+                el.classList.remove('drop-over', 'cluster-drop-before', 'cluster-drop-after');
+            });
+            if (dragClusterName) {
+                const island = e.target.closest('.map-island.js-drop-target');
+                const source = dragClusterName;
+                const after = dragClusterAfter;
+                dragClusterName = null;
+                if (!island) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const targetCluster = island.dataset.cluster;
+                if (targetCluster && targetCluster !== source) {
+                    reorderTriageCluster(source, targetCluster, after);
+                }
+                return;
+            }
             const target = e.target.closest('.js-drop-target');
-            contentHost.querySelectorAll('.drop-over').forEach((el) => el.classList.remove('drop-over'));
             if (!target || !dragCardId) return;
             e.preventDefault();
             e.stopPropagation();

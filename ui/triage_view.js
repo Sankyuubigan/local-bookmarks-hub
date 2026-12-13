@@ -203,14 +203,40 @@ function renderTriageFacets(allEntries, filteredEntries) {
     `;
 }
 
+function hasActiveTriageFilter() {
+    if (typeof triageFilters === 'undefined' || !triageFilters) return false;
+    return Boolean(
+        (triageFilters.query || '').trim() ||
+        triageFilters.status ||
+        triageFilters.kind ||
+        triageFilters.value_tier ||
+        triageFilters.browser_window ||
+        triageFilters.domain ||
+        triageFilters.tag
+    );
+}
+
 function groupEntriesByCluster(entries) {
     const groups = new Map();
     for (const e of entries) {
-        const c = (e.ai?.cluster || '').trim() || 'Общее / Неразобрано';
+        const c = (e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER;
         if (!groups.has(c)) groups.set(c, []);
         groups.get(c).push(e);
     }
-    return Array.from(groups.entries()).sort((a, b) => b[1].length - a[1].length);
+    const orderList = (typeof triageClusterOrder !== 'undefined' && Array.isArray(triageClusterOrder))
+        ? triageClusterOrder
+        : [];
+    const orderIndex = new Map(orderList.map((name, idx) => [name, idx]));
+    return Array.from(groups.entries()).sort((a, b) => {
+        const ia = a[0] === TRIAGE_TRASH_NAME
+            ? Number.MAX_SAFE_INTEGER
+            : (orderIndex.has(a[0]) ? orderIndex.get(a[0]) : Number.MAX_SAFE_INTEGER - 1);
+        const ib = b[0] === TRIAGE_TRASH_NAME
+            ? Number.MAX_SAFE_INTEGER
+            : (orderIndex.has(b[0]) ? orderIndex.get(b[0]) : Number.MAX_SAFE_INTEGER - 1);
+        if (ia !== ib) return ia - ib;
+        return b[1].length - a[1].length;
+    });
 }
 
 function renderThumbnailHtml(entry) {
@@ -342,19 +368,31 @@ function renderTriageTable(filteredEntries) {
         </div>`;
     }).join('');
 
+    const mainEl = host.closest('.triage-main');
+    const prevScroll = mainEl ? mainEl.scrollTop : 0;
     host.innerHTML = html;
+    if (mainEl) mainEl.scrollTop = prevScroll;
 }
 
-// Острова карты: union(реестр пользовательских ∪ группы из записей ∪ «Общее»).
+// Острова карты: строго в зафиксированном порядке triageClusterOrder (+ новые в конец).
 // Корзина рендерится отдельно справа и всегда (даже пустая); из сетки исключена.
 function getMapClusterNames(filteredEntries) {
+    const filtering = hasActiveTriageFilter();
+    const filteredSet = filtering
+        ? new Set(filteredEntries.map((e) => (e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER))
+        : null;
     const names = [];
     const seen = new Set();
     const push = (name) => {
-        if (name === TRIAGE_TRASH_NAME || seen.has(name)) return;
+        if (!name || name === TRIAGE_TRASH_NAME || seen.has(name)) return;
+        if (filteredSet && !filteredSet.has(name)) return;
         seen.add(name);
         names.push(name);
     };
+    const orderList = (typeof triageClusterOrder !== 'undefined' && Array.isArray(triageClusterOrder))
+        ? triageClusterOrder
+        : [];
+    for (const n of orderList) push(n);
     for (const n of triageUserClusters) push(n);
     for (const e of filteredEntries) push((e.ai?.cluster || '').trim() || TRIAGE_DEFAULT_CLUSTER);
     return names;
@@ -387,6 +425,11 @@ function renderTriageClusterMap(filteredEntries) {
         return;
     }
 
+    const mainEl = host.closest('.triage-main');
+    const prevMainScroll = mainEl ? mainEl.scrollTop : 0;
+    const prevTrashEl = host.querySelector('.map-trash');
+    const prevTrashScroll = prevTrashEl ? prevTrashEl.scrollTop : 0;
+
     const byCluster = groupEntriesByCluster(filteredEntries);
     const itemsOf = new Map(byCluster);
     const trashItems = itemsOf.get(TRIAGE_TRASH_NAME) || [];
@@ -397,19 +440,23 @@ function renderTriageClusterMap(filteredEntries) {
             ? items.map(renderMapCardHtml).join('')
             : `<div class="map-island-empty">Перетащите сюда закладки</div>`;
         const isDefault = clusterName === TRIAGE_TRASH_NAME || clusterName === TRIAGE_DEFAULT_CLUSTER;
+        const canDelete = clusterName !== TRIAGE_TRASH_NAME && (clusterName !== TRIAGE_DEFAULT_CLUSTER || items.length === 0);
         const renameBtn = isDefault
             ? ''
             : `<button class="cluster-mini-btn js-rename-cluster" data-cluster="${escapeHtml(clusterName)}" title="Переименовать кластер">✏️</button>`;
-        const delBtn = isDefault
-            ? ''
-            : `<button class="cluster-mini-btn js-delete-cluster" data-cluster="${escapeHtml(clusterName)}" title="Удалить кластер (записи — в корзину)">✕</button>`;
+        const delBtn = canDelete
+            ? `<button class="cluster-mini-btn js-delete-cluster" data-cluster="${escapeHtml(clusterName)}" title="${items.length === 0 ? 'Убрать пустой кластер с карты' : 'Удалить кластер (записи — в корзину)'}">✕</button>`
+            : '';
         const pinClusterBtn = items.length > 0
             ? `<button class="cluster-mini-btn js-cluster-to-task" data-cluster="${escapeHtml(clusterName)}" style="color:#7eb8f7;" title="Переместить весь кластер в задачу / Создать дело">📌 В задачу</button>`
             : '';
         return `
         <div class="map-island js-drop-target" data-cluster="${escapeHtml(clusterName)}">
             <div class="map-island-header">
-                <span style="min-width:0; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(clusterName)}</span>
+                <div class="map-island-title-group">
+                    <span class="map-cluster-grip js-cluster-drag-handle" draggable="true" data-cluster="${escapeHtml(clusterName)}" title="Перетащить кластер на другое место">⠿</span>
+                    <span class="map-island-title" title="${escapeHtml(clusterName)}">${escapeHtml(clusterName)}</span>
+                </div>
                 <div class="cluster-actions">
                     <span class="cluster-badge">${items.length}</span>
                     ${pinClusterBtn}
@@ -420,6 +467,10 @@ function renderTriageClusterMap(filteredEntries) {
             ${cardsHtml}
         </div>`;
     }).join('');
+
+    const gridInner = islandsHtml || (hasActiveTriageFilter()
+        ? `<div class="triage-empty-box" style="margin:0;"><p>По текущим фильтрам ничего не найдено.</p></div>`
+        : '');
 
     const trashCardsHtml = trashItems.length > 0
         ? trashItems.map(renderMapCardHtml).join('')
@@ -436,7 +487,11 @@ function renderTriageClusterMap(filteredEntries) {
 
     host.innerHTML = `
     <div class="triage-map-layout">
-        <div class="triage-map-grid">${islandsHtml}</div>
+        <div class="triage-map-grid">${gridInner}</div>
         ${trashHtml}
     </div>`;
+
+    if (mainEl) mainEl.scrollTop = prevMainScroll;
+    const nextTrashEl = host.querySelector('.map-trash');
+    if (nextTrashEl) nextTrashEl.scrollTop = prevTrashScroll;
 }
