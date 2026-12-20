@@ -290,8 +290,31 @@ fn main() {
 
             tauri::async_runtime::spawn(async move {
                 let addr = "127.0.0.1:14253";
-                if let Ok(listener) = TcpListener::bind(&addr).await {
-                    while let Ok((stream, _)) = listener.accept().await {
+                // Порт может быть занят при быстром рестарте (TIME_WAIT/старый процесс):
+                // не сдаёмся после первой ошибки и не молчим — иначе расширение
+                // навсегда получает «Tauri не запущен» при живом приложении.
+                let listener = loop {
+                    match TcpListener::bind(&addr).await {
+                        Ok(listener) => break listener,
+                        Err(e) => {
+                            log::error!("WebSocket-сервер: bind {} не удался: {}; повтор через 2 с", addr, e);
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        }
+                    }
+                };
+                log::info!("WebSocket-сервер слушает {}", addr);
+                loop {
+                    // Одиночная ошибка accept (например, оборванный клиент) не должна
+                    // убивать сервер: раньше `while let Ok(..)` выходил из цикла навсегда.
+                    let (stream, _) = match listener.accept().await {
+                        Ok(pair) => pair,
+                        Err(e) => {
+                            log::warn!("WebSocket-сервер: accept error: {}; продолжаю", e);
+                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                            continue;
+                        }
+                    };
+                    {
                         let app_handle_clone = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             if let Ok(mut ws_stream) = tokio_tungstenite::accept_async(stream).await {
