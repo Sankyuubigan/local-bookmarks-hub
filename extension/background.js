@@ -136,6 +136,19 @@ function connectToTauri() {
 
         tauriSocket.onopen = () => {
             console.log('Подключено к Tauri');
+            // Прошлый сбор мог не дойти, пока приложение было закрыто: снимаем
+            // предупреждение «Tauri не запущен», иначе popup показывает его и после
+            // восстановления канала.
+            chrome.storage.local.get(TRIAGE_STATE_KEY, (res) => {
+                const st = res[TRIAGE_STATE_KEY];
+                if (st && !st.running && /Tauri не запущен/.test(st.message || '')) {
+                    setTriageState({
+                        running: false,
+                        level: 'ok',
+                        message: 'Tauri подключён. Можно собирать вкладки.'
+                    });
+                }
+            });
             // Автоматически отправляем очередь при подключении
             flushQueue();
             // Если в браузере есть вход в YouTube — сразу обновляем кукисы в
@@ -523,10 +536,54 @@ function isInternalBrowserUrl(url) {
     );
 }
 
-async function collectAllTabsFromBrowser({ allWindows = true, captureScreenshots = false } = {}) {
-    await setTriageState({ running: true, level: '', message: 'Подготовка списка вкладок…' });
+// В MV3 service worker у `currentWindow` нет надёжного смысла (своего окна у него
+// нет), поэтому окно резолвим явно: последнее сфокусированное обычное окно.
+async function resolveWindowId(windowId) {
+    if (windowId != null) return windowId;
+    try {
+        const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+        if (win && win.id != null) return win.id;
+    } catch (_) {}
+    const active = await chrome.tabs.query({ active: true });
+    return active.length > 0 ? active[0].windowId : null;
+}
 
-    const query = allWindows ? {} : { currentWindow: true };
+async function getTabsInfo({ windowId = null, allWindows = true } = {}) {
+    const winId = await resolveWindowId(windowId);
+    const selected = winId != null
+        ? await chrome.tabs.query({ highlighted: true, windowId: winId })
+        : await chrome.tabs.query({ highlighted: true });
+    const selectedWeb = selected.filter((t) => !isInternalBrowserUrl(t.url));
+
+    const all = allWindows
+        ? await chrome.tabs.query({})
+        : (winId != null ? await chrome.tabs.query({ windowId: winId }) : []);
+    const allWeb = all.filter((t) => !isInternalBrowserUrl(t.url));
+
+    return {
+        selectedCount: selectedWeb.length,
+        allCount: allWeb.length,
+        windowId: winId
+    };
+}
+
+async function collectAllTabsFromBrowser({ allWindows = true, captureScreenshots = false, selectedOnly = false, windowId = null } = {}) {
+    await setTriageState({
+        running: true,
+        level: '',
+        message: selectedOnly ? 'Собираю выделенные вкладки…' : 'Подготовка списка вкладок…'
+    });
+
+    let query;
+    if (selectedOnly) {
+        const winId = await resolveWindowId(windowId);
+        query = winId != null ? { highlighted: true, windowId: winId } : { highlighted: true };
+    } else if (allWindows) {
+        query = {};
+    } else {
+        const winId = await resolveWindowId(windowId);
+        query = winId != null ? { windowId: winId } : {};
+    }
     const allTabs = await chrome.tabs.query(query);
     const tabs = allTabs.filter((t) => !isInternalBrowserUrl(t.url));
     const skipped = allTabs.length - tabs.length;
@@ -535,7 +592,9 @@ async function collectAllTabsFromBrowser({ allWindows = true, captureScreenshots
         const res = {
             running: false,
             level: 'warn',
-            message: `Не найдено веб-вкладок (пропущено системных: ${skipped}).`
+            message: selectedOnly
+                ? `Среди выделенных вкладок нет веб-страниц (системных: ${skipped}). Выдели вкладки в полосе: Ctrl+клик или Shift+клик.`
+                : `Не найдено веб-вкладок (пропущено системных: ${skipped}).`
         };
         await setTriageState(res);
         return res;
@@ -667,10 +726,18 @@ async function collectAllTabsFromBrowser({ allWindows = true, captureScreenshots
         const finalState = {
             running: false,
             level: 'ok',
-            message: `Отправлено ${collectedEntries.length} вкладок (DOM: ${domOk}, превью: ${shotsOk}, системных пропущено: ${skipped}). Спящие вкладки Tauri догрузит сам.`
+            message: selectedOnly
+                ? `Отправлено ${collectedEntries.length} выделенных вкладок (DOM: ${domOk}, превью: ${shotsOk}, системных пропущено: ${skipped}). Спящие вкладки Tauri догрузит сам.`
+                : `Отправлено ${collectedEntries.length} вкладок (DOM: ${domOk}, превью: ${shotsOk}, системных пропущено: ${skipped}). Спящие вкладки Tauri догрузит сам.`
         };
         await setTriageState(finalState);
-        showNotification('Вкладки отправлены', `${browserName}: ${collectedEntries.length} шт.`, true);
+        // Успешная отправка делает офлайн-копию ненужной (кнопка «Скачать» гаснет).
+        await chrome.storage.local.remove(OFFLINE_JSONL_KEY);
+        showNotification(
+            selectedOnly ? 'Выделенные вкладки отправлены' : 'Вкладки отправлены',
+            `${browserName}: ${collectedEntries.length} шт.`,
+            true
+        );
         return finalState;
     } else {
         // Приложение закрыто — сохраняем в storage, чтобы пользователь мог скачать .jsonl
@@ -679,7 +746,7 @@ async function collectAllTabsFromBrowser({ allWindows = true, captureScreenshots
         const offlineState = {
             running: false,
             level: 'warn',
-            message: `Tauri не запущен. Собрано ${collectedEntries.length} вкладок (DOM: ${domOk}) — нажми «Скачать tabs.jsonl» ниже.`
+            message: `Tauri не запущен. Собрано ${collectedEntries.length} ${selectedOnly ? 'выделенных ' : ''}вкладок (DOM: ${domOk}) — нажми «Скачать tabs.jsonl» ниже.`
         };
         await setTriageState(offlineState);
         return offlineState;
@@ -695,10 +762,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             .catch((e) => sendResponse({ ok: false, error: String(e) }));
         return true; // асинхронный ответ popup
     }
+    if (msg.type === "GET_TABS_INFO") {
+        getTabsInfo({ windowId: msg.windowId ?? null, allWindows: msg.allWindows !== false })
+            .then(sendResponse)
+            .catch((e) => sendResponse({
+                selectedCount: 0,
+                allCount: 0,
+                windowId: msg.windowId ?? null,
+                error: String(e)
+            }));
+        return true;
+    }
     if (msg.type === "COLLECT_ALL_TABS") {
         collectAllTabsFromBrowser({
             allWindows: msg.allWindows !== false,
-            captureScreenshots: !!msg.captureScreenshots
+            captureScreenshots: !!msg.captureScreenshots,
+            selectedOnly: !!msg.selectedOnly,
+            windowId: msg.windowId ?? null
         })
             .then(sendResponse)
             .catch(async (e) => {

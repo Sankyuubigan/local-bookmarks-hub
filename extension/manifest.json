@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LocalBookmarksHub Sender",
-  "version": "2.5",
+  "version": "2.6",
   "description": "Отправляет закладки и открытые вкладки в десктопное приложение LocalBookmarksHub",
   "action": {
     "default_popup": "popup.html",

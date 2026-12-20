@@ -7,14 +7,23 @@ const emptyMessage = document.getElementById('empty-message');
 const clearBtn = document.getElementById('clear-btn');
 const grabCookiesBtn = document.getElementById('grab-cookies-btn');
 const cookiesStatus = document.getElementById('cookies-status');
-const collectTabsBtn = document.getElementById('collect-tabs-btn');
+const collectAllBtn = document.getElementById('collect-all-btn');
+const collectSelectedBtn = document.getElementById('collect-selected-btn');
 const chkAllWindows = document.getElementById('chk-all-windows');
 const chkCaptureShots = document.getElementById('chk-capture-shots');
+const allCountEl = document.getElementById('all-count');
+const selectedCountEl = document.getElementById('selected-count');
+const selectedHint = document.getElementById('selected-hint');
 const triageStatus = document.getElementById('triage-status');
 const downloadJsonlBtn = document.getElementById('download-jsonl-btn');
 
 const TRIAGE_STATE_KEY = 'lastTriageState';
 const OFFLINE_JSONL_KEY = 'offlineTriageJsonl';
+const OPTIONS_KEY = 'triageOptions';
+
+// Окно резолвит background (в service worker `currentWindow` ненадёжен).
+let selectedTabsCount = 0;
+let allTabsCount = 0;
 
 // Получить очередь из хранилища
 function getQueue() {
@@ -212,11 +221,84 @@ function applyTriageUiState(state) {
     if (!state) return;
     triageStatus.className = 'triage-status ' + (state.level || '');
     triageStatus.textContent = state.message || '';
-    collectTabsBtn.disabled = !!state.running;
+    const running = !!state.running;
+    collectAllBtn.disabled = running;
+    collectSelectedBtn.disabled = running || selectedTabsCount === 0;
     chrome.storage.local.get(OFFLINE_JSONL_KEY, (res) => {
         const hasOffline = !!(res[OFFLINE_JSONL_KEY] && res[OFFLINE_JSONL_KEY].length > 0);
         downloadJsonlBtn.classList.toggle('hidden', !hasOffline);
     });
+}
+
+function applyTabsInfo(info) {
+    if (!info) return;
+    selectedTabsCount = info.selectedCount || 0;
+    allTabsCount = info.allCount || 0;
+
+    allCountEl.textContent = String(allTabsCount);
+    selectedCountEl.textContent = String(selectedTabsCount);
+
+    const hasSelection = selectedTabsCount > 0;
+    collectSelectedBtn.disabled = !hasSelection;
+    selectedHint.classList.toggle('hidden', hasSelection);
+}
+
+// Счётчики и фильтрацию системных вкладок держит background (SSOT isInternalBrowserUrl).
+function refreshTabsInfo() {
+    chrome.runtime.sendMessage({
+        type: 'GET_TABS_INFO',
+        allWindows: chkAllWindows.checked
+    }, (info) => {
+        if (chrome.runtime.lastError) {
+            triageStatus.className = 'triage-status err';
+            triageStatus.textContent = `Счётчики недоступны: ${chrome.runtime.lastError.message}`;
+            return;
+        }
+        if (info && info.error) {
+            triageStatus.className = 'triage-status err';
+            triageStatus.textContent = `Счётчики недоступны: ${info.error}`;
+            return;
+        }
+        applyTabsInfo(info);
+    });
+}
+
+// Настройки сбора переживают закрытие popup: храним в chrome.storage.local.
+function getTriageOptions() {
+    return new Promise((resolve) => {
+        chrome.storage.local.get(OPTIONS_KEY, (res) => {
+            const o = res[OPTIONS_KEY] || {};
+            resolve({
+                allWindows: o.allWindows !== false,
+                captureScreenshots: o.captureScreenshots === true
+            });
+        });
+    });
+}
+
+function applyTriageOptions(opts) {
+    chkAllWindows.checked = opts.allWindows;
+    chkCaptureShots.checked = opts.captureScreenshots;
+}
+
+function saveTriageOptions() {
+    chrome.storage.local.set({
+        [OPTIONS_KEY]: {
+            allWindows: chkAllWindows.checked,
+            captureScreenshots: chkCaptureShots.checked
+        }
+    });
+}
+
+chkAllWindows.addEventListener('change', () => {
+    saveTriageOptions();
+    refreshTabsInfo();
+});
+
+chkCaptureShots.addEventListener('change', saveTriageOptions);
+
+if (chrome.tabs && chrome.tabs.onHighlighted) {
+    chrome.tabs.onHighlighted.addListener(() => refreshTabsInfo());
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -225,26 +307,42 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
 });
 
-collectTabsBtn.addEventListener('click', () => {
-    collectTabsBtn.disabled = true;
+function startCollect(selectedOnly) {
+    if (selectedOnly && selectedTabsCount === 0) {
+        triageStatus.className = 'triage-status warn';
+        triageStatus.textContent = 'Не выделено ни одной веб-вкладки. Выдели вкладки в полосе: Ctrl+клик или Shift+клик.';
+        return;
+    }
+
+    collectAllBtn.disabled = true;
+    collectSelectedBtn.disabled = true;
     downloadJsonlBtn.classList.add('hidden');
     triageStatus.className = 'triage-status';
-    triageStatus.textContent = 'Сканирую открытые вкладки…';
+    triageStatus.textContent = selectedOnly
+        ? `Сканирую выделенные вкладки (${selectedTabsCount})…`
+        : `Сканирую все вкладки (${allTabsCount})…`;
 
     chrome.runtime.sendMessage({
         type: 'COLLECT_ALL_TABS',
         allWindows: chkAllWindows.checked,
-        captureScreenshots: chkCaptureShots.checked
+        captureScreenshots: chkCaptureShots.checked,
+        selectedOnly
     }, (res) => {
-        collectTabsBtn.disabled = false;
         if (chrome.runtime.lastError) {
             // Popup мог закрыться или переподключиться: состояние восстановится через storage
             return;
         }
-        if (!res) return;
-        applyTriageUiState(res);
+        if (res) {
+            applyTriageUiState(res);
+        } else {
+            collectAllBtn.disabled = false;
+            collectSelectedBtn.disabled = selectedTabsCount === 0;
+        }
     });
-});
+}
+
+collectAllBtn.addEventListener('click', () => startCollect(false));
+collectSelectedBtn.addEventListener('click', () => startCollect(true));
 
 downloadJsonlBtn.addEventListener('click', () => {
     chrome.storage.local.get(OFFLINE_JSONL_KEY, (res) => {
@@ -263,8 +361,10 @@ downloadJsonlBtn.addEventListener('click', () => {
 });
 
 // Инициализация при загрузке
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
     renderQueue();
+    applyTriageOptions(await getTriageOptions());
+    refreshTabsInfo();
     chrome.storage.local.get(TRIAGE_STATE_KEY, (res) => {
         if (res[TRIAGE_STATE_KEY]) applyTriageUiState(res[TRIAGE_STATE_KEY]);
     });
