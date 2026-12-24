@@ -252,16 +252,16 @@ function renderTaskDetailDrawer(task) {
 
     const sourcesHtml = sources.length > 0
         ? sources.map((src, idx) => {
-            const localThumb = (typeof toAssetUrl === 'function') ? toAssetUrl(src.preview_local) : '';
-            const localFav = (typeof toAssetUrl === 'function') ? toAssetUrl(src.favicon_local) : '';
+            const localThumb = toAssetUrl(src.preview_local);
+            const localFav = toAssetUrl(src.favicon_local);
             const thumbUrl = localThumb || src.preview_img || '';
             const favUrl = localFav || src.favicon || '';
             const tags = Array.isArray(src.tags) ? src.tags : [];
             const kind = (src.kind || '').trim();
             const thumbHtml = thumbUrl
-                ? `<div class="task-source-thumb js-open-task-source" data-url="${escTaskHtml(src.url)}" title="Открыть ссылку">${typeof thumbImgTag === 'function' ? thumbImgTag(thumbUrl, favUrl, '') : `<img src="${escTaskHtml(thumbUrl)}" alt="">`}</div>`
+                ? `<div class="task-source-thumb js-open-task-source" data-url="${escTaskHtml(src.url)}" title="Открыть ссылку">${thumbImgTag(thumbUrl, favUrl, '')}</div>`
                 : (favUrl
-                    ? `<div class="task-source-favbox js-open-task-source" data-url="${escTaskHtml(src.url)}" title="Открыть ссылку">${typeof thumbImgTag === 'function' ? thumbImgTag(favUrl, '', '') : `<img src="${escTaskHtml(favUrl)}" alt="">`}</div>`
+                    ? `<div class="task-source-favbox js-open-task-source" data-url="${escTaskHtml(src.url)}" title="Открыть ссылку">${thumbImgTag(favUrl, '', '')}</div>`
                     : '');
             return `
             <div class="task-source-card">
@@ -340,4 +340,5 @@ function renderTaskDetailDrawer(task) {
             </div>
         </div>
     `;
+    hydrateThumbs(body);
 }

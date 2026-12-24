@@ -892,8 +892,7 @@ function bookmarkNodeToSource(item) {
         domain = item.channel || '';
     }
     const isYt = item.type === 'youtube';
-    const videoId = isYt ? extractYouTubeId(item.url) : '';
-    const previewImg = videoId ? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg` : '';
+    const previewImg = getBookmarkThumbUrl(item);
     return {
         id: item.id || '',
         url: item.url,

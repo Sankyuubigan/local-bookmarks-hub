@@ -1,18 +1,21 @@
-//! Локальный кэш картинок вкладок (превью и фавиконы).
+//! Локальный кэш картинок UI (превью и фавиконы) — SSOT сети для картинок.
 //!
-//! В tabs.jsonl лежат только исходные URL — сами картинки при импорте НЕ
-//! скачивались, поэтому UI при каждом открытии карты ходил в сеть за каждым
-//! `<img src>` и при блокировке/404 показывал пустой блок. Здесь картинки
-//! скачиваются ОДИН раз (через единый прокси из net_proxy) в
-//! `thumb_cache/` рядом с tabs.jsonl, имя файла — sha256(url)[:32].ext.
-//! UI рендерит локальные файлы через asset protocol; URL в записях остаются
+//! В данных (tabs.jsonl, закладки, дела) лежат только исходные URL — сами
+//! картинки при импорте НЕ скачивались, поэтому UI при каждом открытии ходил в
+//! сеть за каждым `<img src>` (его делал WebView2 напрямую, мимо прокси
+//! приложения) и при блокировке/404 показывал пустой блок. Здесь картинки
+//! скачиваются ОДИН раз (через единый прокси из net_proxy) в `thumb_cache/`,
+//! имя файла — sha256(url)[:32].ext. UI просит локальный путь через команду
+//! `ensure_thumb` и рендерит файлы через asset protocol; URL в записях остаются
 //! портативным SSOT, локальные пути — производные (tabs_triage их дорисовывает).
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
+use tokio::sync::Semaphore;
 
 use crate::tabs_triage::TabEntry;
 
@@ -20,6 +23,13 @@ const THUMB_CACHE_DIR: &str = "thumb_cache";
 /// Лимит одной картинки: обложки/фавиконы больше не нужны, а битый URL
 /// не должен забивать диск.
 const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+/// Сколько картинок качаем одновременно (защита сети/диска от лавины запросов).
+const MAX_CONCURRENT_DOWNLOADS: usize = 6;
+
+fn download_limit() -> &'static Semaphore {
+    static LIMIT: OnceLock<Semaphore> = OnceLock::new();
+    LIMIT.get_or_init(|| Semaphore::new(MAX_CONCURRENT_DOWNLOADS))
+}
 
 pub fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -102,18 +112,36 @@ pub fn local_path(app: &AppHandle, url: &str) -> Option<PathBuf> {
 }
 
 /// Скачать картинку в кэш (идемпотентно: есть файл — возвращаем его путь).
-/// Весь трафик — через единый прокси (net_proxy::apply).
-pub async fn ensure_local(app: &AppHandle, url: &str) -> Option<PathBuf> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return None;
+/// Весь трафик — через единый прокси (net_proxy::apply). Любая неудача
+/// возвращается с причиной и пишется в лог (без молчаливых отказов).
+pub async fn ensure_cached(app: &AppHandle, url: &str) -> Result<PathBuf, String> {
+    match ensure_cached_inner(app, url).await {
+        Ok(path) => Ok(path),
+        Err(reason) => {
+            log::warn!("thumb_cache: не загрузить {url}: {reason}");
+            Err(reason)
+        }
     }
-    let dir = cache_dir(app).ok()?;
+}
+
+async fn ensure_cached_inner(app: &AppHandle, url: &str) -> Result<PathBuf, String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err(format!("неподдерживаемая схема URL: {url}"));
+    }
+    let dir = cache_dir(app)?;
     if let Some(p) = find_cached(&dir, url) {
-        return Some(p);
+        return Ok(p);
+    }
+    let _permit = download_limit()
+        .acquire()
+        .await
+        .map_err(|e| format!("семафор скачивания закрыт: {e}"))?;
+    // Пока ждали слот, тот же URL мог скачать другой запрос — не качаем дважды.
+    if let Some(p) = find_cached(&dir, url) {
+        return Ok(p);
     }
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        log::warn!("thumb_cache: не создать каталог: {e}");
-        return None;
+        return Err(format!("не создать каталог {}: {e}", dir.display()));
     }
     let client = crate::net_proxy::apply(
         reqwest::Client::builder()
@@ -121,11 +149,14 @@ pub async fn ensure_local(app: &AppHandle, url: &str) -> Option<PathBuf> {
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
     )
     .build()
-    .ok()?;
-    let resp = client.get(url).send().await.ok()?;
+    .map_err(|e| format!("не создать HTTP-клиент: {e}"))?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("сетевая ошибка: {e}"))?;
     if !resp.status().is_success() {
-        log::debug!("thumb_cache: {} -> {}", url, resp.status());
-        return None;
+        return Err(format!("HTTP {}", resp.status().as_u16()));
     }
     let content_type = resp
         .headers()
@@ -133,24 +164,36 @@ pub async fn ensure_local(app: &AppHandle, url: &str) -> Option<PathBuf> {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let bytes = resp.bytes().await.ok()?;
-    if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
-        log::debug!(
-            "thumb_cache: пропуск {} (размер {})",
-            url,
-            bytes.len()
-        );
-        return None;
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("не прочитать тело ответа: {e}"))?;
+    if bytes.is_empty() {
+        return Err("пустой ответ".to_string());
+    }
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(format!(
+            "слишком большой файл: {} байт (лимит {})",
+            bytes.len(),
+            MAX_IMAGE_BYTES
+        ));
     }
     let ext = ext_for(url, &content_type);
     let dest = dir.join(format!("{}.{ext}", cache_stem(url)));
-    match std::fs::write(&dest, &bytes) {
-        Ok(()) => Some(dest),
-        Err(e) => {
-            log::warn!("thumb_cache: не записать {}: {e}", dest.display());
-            None
-        }
+    if let Err(e) = std::fs::write(&dest, &bytes) {
+        return Err(format!("не записать {}: {e}", dest.display()));
     }
+    Ok(dest)
+}
+
+/// Команда Tauri: гарантировать локальную копию картинки и вернуть путь к файлу.
+/// Единственная точка сети для картинок UI (SSOT): WebView2 напрямую за ними
+/// не ходит, весь трафик — через net_proxy (прокси из настроек).
+#[tauri::command]
+pub async fn ensure_thumb(app: AppHandle, url: String) -> Result<String, String> {
+    ensure_cached(&app, &url)
+        .await
+        .map(|p| p.to_string_lossy().to_string())
 }
 
 /// Догрузить недостающие картинки записей (превью + фавиконы) и вернуть,
@@ -159,7 +202,7 @@ pub async fn backfill(app: &AppHandle, entries: &[TabEntry]) -> bool {
     let mut changed = false;
     for e in entries {
         for url in [&e.preview_img, &e.favicon] {
-            if url.starts_with("http") && ensure_local(app, url).await.is_some() {
+            if url.starts_with("http") && ensure_cached(app, url).await.is_ok() {
                 changed = true;
             }
         }

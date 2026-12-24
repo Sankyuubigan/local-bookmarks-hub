@@ -231,8 +231,8 @@ function createBookmarkCard(item) {
     });
 
     if (item.type === 'youtube') {
-        card.className = 'video-card ' + (item.watched ? 'watched ' : '') + (isSelected ? 'selected' : '');
-        let videoId = extractYouTubeId(item.url);
+        card.className = 'video-card ' + (item.watched ? 'watched ' : '') + (isSelected ? 'selected ' : '');
+        const thumbUrl = getBookmarkThumbUrl(item);
         let channelName = item.channel || "YouTube Channel";
         
         let dateDisplay = item.uploadDate 
@@ -263,7 +263,9 @@ function createBookmarkCard(item) {
         card.innerHTML = `
             <input type="checkbox" class="item-checkbox action-select" data-id="${item.id}" ${isSelected ? 'checked' : ''}>
             <div class="video-thumb action-open" data-id="${item.id}" data-url="${item.url}">
-                <img data-src="https://img.youtube.com/vi/${videoId}/mqdefault.jpg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="thumb">
+                ${thumbUrl
+                    ? thumbImgTag(thumbUrl, '', '')
+                    : `<img data-thumb-hydrated="1" style="display:none" alt="thumb">`}
                 ${item.watched ? '<div class="watched-badge">ПРОСМОТРЕНО</div>' : ''}
             </div>
             <div class="video-info">
@@ -319,18 +321,22 @@ function initLazyLoading() {
     if ('IntersectionObserver' in window) {
         imageObserver = new IntersectionObserver((entries, observer) => {
             entries.forEach(entry => {
-                if (entry.isIntersecting) {
-                    const img = entry.target;
-                    const src = img.dataset.src;
-                    if (src) {
-                        img.onerror = () => {
-                            systemLog('warn', `Не удалось загрузить превью для видео: ${src}`);
-                            img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-                        };
-                        img.src = src;
-                        img.classList.add('loaded');
-                        observer.unobserve(img);
-                    }
+                if (!entry.isIntersecting) return;
+                const img = entry.target;
+                observer.unobserve(img);
+                if (img.dataset.thumbUrl) {
+                    // Удалённые картинки — только через Rust-кэш и прокси приложения.
+                    hydrateThumbImg(img);
+                    return;
+                }
+                const src = img.dataset.src;
+                if (src) {
+                    img.onerror = () => {
+                        systemLog('warn', `Не удалось загрузить превью: ${src}`);
+                        img.src = THUMB_PLACEHOLDER_GIF;
+                    };
+                    img.src = src;
+                    img.classList.add('loaded');
                 }
             });
         }, { rootMargin: '200px', threshold: 0.1 });
@@ -339,7 +345,7 @@ function initLazyLoading() {
 
 function observeImages(container) {
     if (imageObserver) {
-        const images = container.querySelectorAll('img[data-src]');
+        const images = container.querySelectorAll('img[data-src], img[data-thumb-url]');
         images.forEach(img => imageObserver.observe(img));
     }
 }

@@ -32,17 +32,6 @@ function getFaviconUrl(entry) {
     return '';
 }
 
-// Локальный кэш картинок (thumb_cache/ на Rust): путь файла -> asset URL.
-// window.__TAURI__.core.convertFileSrc доступен при withGlobalTauri.
-function toAssetUrl(filePath) {
-    if (!filePath) return '';
-    try {
-        const cfs = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.convertFileSrc;
-        if (typeof cfs === 'function') return cfs(filePath);
-    } catch (e) { /* не Tauri — пусто */ }
-    return '';
-}
-
 // Порядок источников превью: локальный кэш -> скриншот (data) -> удалённый URL.
 function getThumbSrc(entry) {
     const local = toAssetUrl(entry.preview_local);
@@ -58,37 +47,7 @@ function getLocalOrRemoteFavicon(entry) {
     return getFaviconUrl(entry);
 }
 
-// Цепочка фолбэка картинки при ошибке загрузки (data-fb: следующий src).
-// Один ретрай с cache-bust — на случай временного сетевого глюка.
-function thumbImgTag(src, fallback, extraAttrs, style) {
-    const styleAttr = style ? ` style="${style}"` : '';
-    const fb = fallback ? ` data-fb="${escapeHtml(fallback)}"` : '';
-    return `<img src="${escapeHtml(src)}"${fb}${styleAttr} onerror="thumbImgFallback(this)" ${extraAttrs || ''} alt="">`;
-}
-
-function thumbImgFallback(img) {
-    const fb = img.getAttribute('data-fb');
-    if (fb) {
-        img.removeAttribute('data-fb');
-        img.src = fb;
-        return;
-    }
-    if (!img.dataset.retried) {
-        img.dataset.retried = '1';
-        const sep = img.src.includes('?') ? '&' : '?';
-        img.src = img.src + sep + 'cb=' + Date.now();
-        return;
-    }
-    img.onerror = null;
-    img.style.display = 'none';
-    const fbEl = img.closest('.thumb-box, .map-card-thumb, .task-source-thumb');
-    if (fbEl && !fbEl.querySelector('.thumb-fallback-emoji')) {
-        const span = document.createElement('span');
-        span.className = 'thumb-fallback-emoji';
-        span.textContent = '🔗';
-        fbEl.appendChild(span);
-    }
-}
+// toAssetUrl / thumbImgTag / thumbImgFallback / hydrateThumbs — в ui/thumbs.js (SSOT картинок).
 
 function collectFolderOptionsFromDb() {
     const names = [];
@@ -371,6 +330,7 @@ function renderTriageTable(filteredEntries) {
     const mainEl = host.closest('.triage-main');
     const prevScroll = mainEl ? mainEl.scrollTop : 0;
     host.innerHTML = html;
+    hydrateThumbs(host);
     if (mainEl) mainEl.scrollTop = prevScroll;
 }
 
@@ -490,6 +450,7 @@ function renderTriageClusterMap(filteredEntries) {
         <div class="triage-map-grid">${gridInner}</div>
         ${trashHtml}
     </div>`;
+    hydrateThumbs(host);
 
     if (mainEl) mainEl.scrollTop = prevMainScroll;
     const nextTrashEl = host.querySelector('.map-trash');

@@ -239,6 +239,7 @@ fn main() {
             net_proxy::get_proxy_settings,
             net_proxy::set_proxy_settings,
             net_proxy::test_proxy_connection,
+            thumb_cache::ensure_thumb,
             request_youtube_cookies,
             tabs_triage::get_tabs_jsonl_path,
             tabs_triage::set_tabs_jsonl_path,

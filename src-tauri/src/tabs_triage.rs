@@ -467,9 +467,9 @@ pub async fn backfill_thumbs(app: AppHandle) {
             let app2 = app.clone();
             let u = url.clone();
             handles.push(tauri::async_runtime::spawn(async move {
-                crate::thumb_cache::ensure_local(&app2, &u)
+                crate::thumb_cache::ensure_cached(&app2, &u)
                     .await
-                    .is_some()
+                    .is_ok()
             }));
         }
         for h in handles {
@@ -529,7 +529,7 @@ pub async fn ingest_tab_from_extension(app: AppHandle, raw_item: serde_json::Val
     tauri::async_runtime::spawn(async move {
         let mut any = false;
         for u in &thumb_urls {
-            if crate::thumb_cache::ensure_local(&app_clone, u).await.is_some() {
+            if crate::thumb_cache::ensure_cached(&app_clone, u).await.is_ok() {
                 any = true;
             }
         }
